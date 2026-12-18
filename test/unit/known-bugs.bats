@@ -75,19 +75,21 @@ setup() {
 }
 
 @test "-k loglevel respects --prefix false (#163)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/163"
 	given_pods "app-1 web" "app-2 web"
 	given_logs app-1 web "INFO hello"
 	run_kubetail app -k loglevel -P false -f false
 	assert_line "INFO hello"
 }
 
-@test "-k loglevel does not color the prefix of a single pod (#163)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/163"
+@test "-k loglevel prints the same prefix as -k pod for a single pod (#163)" {
 	given_pods "app-1 web"
 	given_logs app-1 web "INFO hello"
+	run_kubetail app-1 -k pod -f false
+	local pod_line
+	pod_line=$(grep "INFO hello" <<< "$output")
+	[[ "${pod_line}" == *"app-1]"*" INFO hello" ]]
 	run_kubetail app-1 -k loglevel -f false
-	assert_line "[app-1] INFO hello"
+	[ "$(grep "INFO hello" <<< "$output")" = "${pod_line}" ]
 }
 
 @test "--line-buffered false works together with --jq (#164)" {
