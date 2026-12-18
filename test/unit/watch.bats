@@ -429,12 +429,22 @@ descendant_states() {
 }
 
 @test "keeps using the context that was current when it started" {
-	export FAKE_CURRENT_CONTEXT=cluster-a FAKE_CONTEXT_NAMESPACES="cluster-a:default cluster-b:default"
+	export FAKE_CURRENT_CONTEXT_FILE="${BATS_TEST_TMPDIR}/current-context" FAKE_CONTEXT_NAMESPACES="cluster-a:default cluster-b:default"
+	echo cluster-a > "${FAKE_CURRENT_CONTEXT_FILE}"
 	given_pods "app-1 web"
 	start_kubetail app
 	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
-	export FAKE_CURRENT_CONTEXT=cluster-b
+	echo cluster-b > "${FAKE_CURRENT_CONTEXT_FILE}"
 	given_pods "app-1 web" "app-2 web"
 	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
 	! grep "get pods\|logs " "${FAKE_KUBECTL_LOG}" | grep -v -- "--context=cluster-a"
+}
+
+@test "passes a current context with a space in its name as one argument" {
+	export FAKE_CURRENT_CONTEXT="my ctx" FAKE_CONTEXT_NAMESPACES="my:default"
+	given_pods "app-1 web"
+	run_kubetail app -d
+	assert_finished
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "--context=my ctx"
+	refute_output_contains "unsupported call"
 }

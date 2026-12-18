@@ -28,7 +28,7 @@ readonly PROGNAME=$(basename $0)
 calculate_default_namespace() {
 	# The namespace of the context given with --context, or of the current one. kubectl's error for
 	# a context that doesn't exist is left out here, the kubectl calls that follow report it.
-	local config_namespace=$(${KUBECTL_BIN} config view --minify ${context:+--context=${context}} --output 'jsonpath={..namespace}' 2>/dev/null)
+	local config_namespace=$(${KUBECTL_BIN} config view --minify ${context:+"--context=${context}"} --output 'jsonpath={..namespace}' 2>/dev/null)
 	echo "${KUBETAIL_NAMESPACE:-${config_namespace:-default}}"
 }
 
@@ -460,7 +460,7 @@ pods_template='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{rang
 # the server, and pods in phase Unknown here. Fails when kubectl fails.
 function list_pods {
 	local listing
-	listing=$(${KUBECTL_BIN} get pods ${context:+--context=${context}} "${selector[@]}" ${namespace_arg} ${cluster} \
+	listing=$(${KUBECTL_BIN} get pods ${context:+"--context=${context}"} "${selector[@]}" ${namespace_arg} ${cluster} \
 		--field-selector=status.phase!=Failed,status.phase!=Succeeded --output=jsonpath="${pods_template}") || return 1
 	printf '%s\n' "${listing}" | awk -F '\t' -v OFS='\t' -v with_ephemeral="${#containers[@]}" '
 		function started_only(names,   n, i, list, kept) {
@@ -776,7 +776,7 @@ function stream_logs {
 		tail_arg="-1"
 	fi
 	# These hold more than one argument each, like "-n my-namespace", so they are split on purpose
-	local kubectl_args=(${context:+--context=${context}} logs "${pod}" "${container}" -f="${follow}" --previous="${previous}" ${since_arg:+--since=${since_arg}} ${tail_arg:+--tail=${tail_arg}} ${namespace_arg} ${cluster} ${timestamps})
+	local kubectl_args=(${context:+"--context=${context}"} logs "${pod}" "${container}" -f="${follow}" --previous="${previous}" ${since_arg:+--since=${since_arg}} ${tail_arg:+--tail=${tail_arg}} ${namespace_arg} ${cluster} ${timestamps})
 	if [ -z "${jq_selector}" ]; then
 		${KUBECTL_BIN} "${kubectl_args[@]}" | colorize "${prefix_line}" "${color_start}"
 	else

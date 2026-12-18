@@ -24,6 +24,7 @@
 #   FAKE_LOGS_DIR           Directory with "<pod>_<container>.log" files; when a file
 #                           is missing, "log from <pod>/<container>" is printed
 #   FAKE_CURRENT_CONTEXT    Context returned by "config current-context", which fails without it
+#   FAKE_CURRENT_CONTEXT_FILE  A file that holds the current context instead, so a test can switch it
 #   FAKE_CONTEXTS           Newline separated contexts for "config get-contexts"
 #   FAKE_NAMESPACES         Space separated namespaces for "get namespaces"
 #   FAKE_FOLLOW_SECONDS     When set, "logs -f=true" keeps running after printing the logs, as
@@ -116,8 +117,10 @@ case "$1 $2" in
 	;;
 "config current-context")
 	# Like kubectl without a current context when it isn't set
-	[ -n "${FAKE_CURRENT_CONTEXT}" ] || { echo "error: current-context is not set" >&2; exit 1; }
-	printf '%s\n' "${FAKE_CURRENT_CONTEXT}"
+	current="${FAKE_CURRENT_CONTEXT}"
+	[ -z "${FAKE_CURRENT_CONTEXT_FILE}" ] || current=$(cat "${FAKE_CURRENT_CONTEXT_FILE}")
+	[ -n "${current}" ] || { echo "error: current-context is not set" >&2; exit 1; }
+	printf '%s\n' "${current}"
 	;;
 "config get-contexts")
 	printf '%s\n' "${FAKE_CONTEXTS}"
