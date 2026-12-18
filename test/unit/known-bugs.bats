@@ -40,7 +40,6 @@ setup() {
 }
 
 @test "only uses containers of the matched pod, not of pods whose name contains it (#152)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/152"
 	given_pods "app-1 web" "my-app-1 other"
 	run_kubetail app-1 -e regex -d
 	assert_line "Will tail 2 logs..."
