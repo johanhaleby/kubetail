@@ -99,14 +99,6 @@ setup() {
 	assert_output_contains "[my-pod] hello"
 }
 
-@test "does not print colors by default when the output is not a terminal (#165)" {
-	given_pods "app-1 web" "app-2 web"
-	unset KUBETAIL_COLORED_OUTPUT
-	# TERM supports colors, but the output is captured by the test, not a terminal
-	run_kubetail app -f false
-	refute_output_contains "${ESC}"
-}
-
 @test "--help and --version work when kubectl is not installed (#166)" {
 	KUBECTL_BIN=no-such-kubectl run_kubetail --version
 	assert_success

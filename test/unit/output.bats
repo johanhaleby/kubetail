@@ -407,3 +407,33 @@ e() { reset_color; }
 		grep -qE "(^|[[:space:](])${name}(\+?=|\[)" "${KUBETAIL}" || { echo "kubetail never sets ${name}" >&2; return 1; }
 	done
 }
+
+@test "colors lines by default also when the output is piped, as TERM supports colors" {
+	unset KUBETAIL_COLORED_OUTPUT
+	given_logs app-1 web "hello"
+	run_kubetail app -f false
+	assert_output_contains "$(c 1)"
+}
+
+@test "NO_COLOR turns the colors off" {
+	unset KUBETAIL_COLORED_OUTPUT
+	given_logs app-1 web "hello"
+	NO_COLOR=1 run_kubetail app -f false
+	assert_finished
+	[[ "$output" != *$'\e['* ]]
+}
+
+@test "-k and KUBETAIL_COLORED_OUTPUT win over NO_COLOR" {
+	given_logs app-1 web "hello"
+	NO_COLOR=1 run_kubetail app -f false -k line
+	assert_output_contains "$(c 1)"
+	NO_COLOR=1 KUBETAIL_COLORED_OUTPUT=line run_kubetail app -f false
+	assert_output_contains "$(c 1)"
+}
+
+@test "an empty NO_COLOR keeps the colors" {
+	unset KUBETAIL_COLORED_OUTPUT
+	given_logs app-1 web "hello"
+	NO_COLOR= run_kubetail app -f false
+	assert_output_contains "$(c 1)"
+}

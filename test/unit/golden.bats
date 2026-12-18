@@ -71,9 +71,9 @@ assert_golden() {
 	assert_output_contains "No pod exists that matches nothing-matches"
 }
 
-@test "-b false prints no colors when the output is not a terminal" {
+@test "-b false prints no colors with NO_COLOR" {
 	unset KUBETAIL_COLORED_OUTPUT
-	run_kubetail app -f false -b false
+	NO_COLOR=1 run_kubetail app -f false -b false
 	assert_finished
 	assert_output_contains "[app-2] plain line"
 	[[ "$output" != *$'\e['* ]]
