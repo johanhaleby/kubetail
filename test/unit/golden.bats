@@ -17,8 +17,12 @@ setup() {
 	given_logs app-2 web '{"msg":"ERROR failed","code":2}' 'SUCCESS done' 'plain line'
 }
 
-# Prints the output with the preview first, as is, and the log lines after it sorted
+# Prints the output with the preview first, as is, and the log lines after it sorted. With -b false
+# on macOS, script echoes the end of its empty stdin as ^D and two backspaces before the first log
+# line. That comes from the terminal, not from kubetail, so it is removed.
 normalized_output() {
+	local eof_echo=$'\x04\x08\x08'
+	local output="${output//${eof_echo}/}"
 	local preview_lines
 	preview_lines=$(( ${#lines[@]} > 0 ? $(printf '%s\n' "$output" | grep -n 'Will tail' | cut -d: -f1) : 0 ))
 	local count
