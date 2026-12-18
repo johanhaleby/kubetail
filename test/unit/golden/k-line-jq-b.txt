@@ -1,0 +1,10 @@
+Will tail 2 logs...
+[31mapp-1(B[m
+[32mapp-2(B[m
+[31m[(B[m[31mapp-1](B[m [31m  indented \back slash(B[m
+[31m[(B[m[31mapp-1](B[m [31mINFO started(B[m
+[31m[(B[m[31mapp-1](B[m [31mWARN disk almost full(B[m
+[31m[(B[m[31mapp-1](B[m [31merror: $HOME `date`(B[m
+[32m[(B[m[32mapp-2](B[m [32mERROR failed(B[m
+[32m[(B[m[32mapp-2](B[m [32mSUCCESS done(B[m
+[32m[(B[m[32mapp-2](B[m [32mplain line(B[m
