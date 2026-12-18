@@ -558,12 +558,15 @@ fi
 command_to_run="tail ${tail_follow_command} -n +1 <( eval "${command_to_tail}" )"
 
 if [ "${line_buffered}" == "false" ]; then
+	# script runs the command in a terminal, so that the programs it pipes to don't buffer their output.
+	# The command is handed to bash as one argument, so the quotes in it (from --jq for example) stay
+	# as they are, and the shell in $SHELL doesn't have to understand bash syntax.
 	distro="$(uname)"
 	if [[ "$distro" == "Darwin" || "$distro" == "FreeBSD" ]]; then
-	    command_to_run="script -q /dev/null ${command_to_run}"
-	else # Linux etc
-	    command_to_run="script -q -c '${command_to_run}' /dev/null"
+		script -q /dev/null "${BASH}" -c "${command_to_run}"
+	else # Linux etc, where script runs the command with $SHELL -c
+		SHELL="${BASH}" script -q -c "${command_to_run}" /dev/null
 	fi
+else
+	eval "${command_to_run}"
 fi
-
-eval "${command_to_run}"

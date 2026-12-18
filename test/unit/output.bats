@@ -335,6 +335,13 @@ e() { reset_color; }
 	[[ "$output" == *"[app-1] unbuffered line"* ]]
 }
 
+@test "-b false works when SHELL is a POSIX shell that isn't bash" {
+	[ -x /bin/sh ] && ! /bin/sh -c '[ -n "$BASH_VERSION" ]' || skip "/bin/sh is bash"
+	SHELL=/bin/sh run_kubetail app -k false -b false -f false
+	refute_output_contains "Syntax error"
+	assert_output_contains "[app-1] log from app-1/web"
+}
+
 @test "-b true prints the logs" {
 	run_kubetail app -k false -b true -f false
 	assert_finished
