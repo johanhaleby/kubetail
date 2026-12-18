@@ -113,6 +113,20 @@ e() { reset_color; }
 	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) hello"
 }
 
+@test "colors lines by default when the output is a terminal" {
+	command -v script > /dev/null || skip "script is not installed"
+	unset KUBETAIL_COLORED_OUTPUT
+	local cmd
+	printf -v cmd '%q ' "${KUBETAIL}" app -f false
+	# script gives kubetail a terminal as its output
+	if [[ "$(uname)" == "Darwin" || "$(uname)" == "FreeBSD" ]]; then
+		run "${HELPERS}/run-isolated" 10 script -q /dev/null bash -c "$cmd"
+	else
+		run "${HELPERS}/run-isolated" 10 script -q -c "$cmd" /dev/null
+	fi
+	assert_output_contains "$(c 1)"
+}
+
 @test "KUBETAIL_COLORED_OUTPUT sets the default color mode" {
 	given_logs app-1 web "hello"
 	KUBETAIL_COLORED_OUTPUT=pod run_kubetail app -f false

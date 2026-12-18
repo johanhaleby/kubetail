@@ -101,7 +101,6 @@ setup() {
 }
 
 @test "does not print colors by default when the output is not a terminal (#165)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/165"
 	given_pods "app-1 web" "app-2 web"
 	unset KUBETAIL_COLORED_OUTPUT
 	# TERM supports colors, but the output is captured by the test, not a terminal
