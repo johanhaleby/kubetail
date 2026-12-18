@@ -501,24 +501,35 @@ function containers_of {
 	return 0
 }
 
-# Prints the containerID of container $2 of pod $1 and its state, running, waiting, terminated or
-# none, from $pods. The containerID is "-" when the container has none yet.
-function container_status {
-	printf '%s\n' "${pods}" | awk -F '\t' -v pod="$1" -v container="$2" '
-		($1 "") == (pod "") {
+# Prints a line "<pod><TAB><container><TAB><id> <state>" for each container status in $pods, where
+# the id is "-" when there is none and the state is running, waiting, terminated or none
+function container_statuses {
+	printf '%s\n' "${pods}" | awk -F '\t' '
+		{
 			n = split($4, statuses, " ")
 			for (i = 1; i <= n; i++) {
 				split(statuses[i], field, "|")
-				if ((field[1] "") != (container "")) continue
 				state = "none"
 				if (field[3] != "") state = "running"
 				else if (field[4] != "") state = "waiting"
 				else if (field[5] != "") state = "terminated"
-				print (field[2] == "" ? "-" : field[2]), state
-				exit
+				print $1 "\t" field[1] "\t" (field[2] == "" ? "-" : field[2]) " " state
 			}
-		}
-		END { if (state == "") print "-", "none" }'
+		}'
+}
+
+# Sets status to "<id> <state>" of container $2 of pod $1, from $statuses, which container_statuses
+# printed, or to "- none". It runs no other process, since watch_pods asks for each container.
+function container_status {
+	local nl=$'\n' tab=$'\t' rest
+	status="- none"
+	rest="${nl}${statuses}${nl}"
+	case "${rest}" in
+	*"${nl}$1${tab}$2${tab}"*)
+		rest="${rest#*${nl}"$1${tab}$2${tab}"}"
+		status="${rest%%${nl}*}"
+		;;
+	esac
 }
 
 # Prints the pods in $pods whose names match the search term, one per line. With -c, only the pods
@@ -579,9 +590,10 @@ function add_stream {
 	else
 		stream_display_names+=("${color_index_prefix}${color_start}${display_name}${color_end}")
 	fi
-	local id state
-	read -r id state <<< "$(container_status "${pod}" "${container}")"
-	stream_ids+=("${id}")
+	local status statuses
+	statuses=$(container_statuses)
+	container_status "${pod}" "${container}"
+	stream_ids+=("${status%% *}")
 	stream_pods+=("${pod}")
 	stream_containers+=("${container}")
 	stream_prefixes+=("${prefix_line}")
@@ -840,6 +852,7 @@ function run_streams {
 # Starts a stream for each container in the background
 function start_streams {
 	local i
+	set_poll_time
 	for i in "${!stream_pods[@]}"; do
 		begin_stream "$i" "${initial_history}" quiet
 	done
@@ -868,53 +881,67 @@ function announce {
 
 # Starts stream $1 in the background with the history $2 (see stream_logs), and keeps what
 # watch_pods needs to know about it. A stream with a history is announced on stderr, unless $3 is
-# "quiet", as for the first streams, which the preview lists.
+# "quiet", as for the first streams, which the preview lists. $3 "resumed" says so in the
+# announcement.
 function begin_stream {
 	local i="$1" history="$2"
 	if [ -n "${history}" ] && [ "$3" != "quiet" ]; then
+		local note=""
+		[ "$3" != "resumed" ] || note=" (resumed)"
 		if [ "${colored_output}" == "false" ]; then
-			announce "+ ${stream_pods[$i]} ${stream_containers[$i]}"
+			announce "+ ${stream_pods[$i]} ${stream_containers[$i]}${note}"
 		else
-			announce "${stream_colors[$i]}+ ${stream_pods[$i]} ${stream_containers[$i]}${color_end}"
+			announce "${stream_colors[$i]}+ ${stream_pods[$i]} ${stream_containers[$i]}${note}${color_end}"
 		fi
 	fi
 	start_stream "${stream_pods[$i]}" "${stream_containers[$i]}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" "${history}"
 	stream_pids[$i]=$!
-	stream_started_at[$i]=$(date +%s)
-	stream_alive_at[$i]=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	stream_started_at[$i]="${poll_time}"
+	stream_alive_at[$i]="${poll_time_utc}"
 	stream_dead_polls[$i]=0
 }
 
-# Prints the index of the stream for container $2 of pod $1, if there is one
+# Sets index to the index of the stream for container $2 of pod $1, or to empty when there is none.
+# It runs no other process, since watch_pods asks for each container.
 function stream_index {
 	local i
+	index=""
 	for i in "${!stream_pods[@]}"; do
 		if [ "${stream_pods[$i]}" == "$1" ] && [ "${stream_containers[$i]}" == "$2" ]; then
-			echo "$i"
+			index="$i"
 			return
 		fi
 	done
 }
 
-# Notes for each stream whether it is still running. A stream that has stopped within 5 seconds of
-# starting, for any reason, waits before it is started again: 2 seconds, then 4, 8 and so on, at
-# most a minute. Forgets the streams that have stopped of the pods that are gone, so that a pod that
+# Sets poll_time, in seconds, and poll_time_utc, as RFC 3339 in UTC, to the time of this poll
+function set_poll_time {
+	poll_time_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	poll_time=$(date +%s)
+}
+
+# Notes for each stream whether it is still running. A stream that has stopped early, which is
+# within 5 seconds plus one interval of starting, for any reason, waits before it is started again:
+# 2 seconds, then 4, 8 and so on, at most a minute. Forgets the streams that have stopped of the pods that are gone, so that a pod that
 # comes back with the same name is tailed again.
 function check_streams {
-	local i now delay
-	now=$(date +%s)
+	local i delay early
+	# Seconds, as a whole number, since the interval can be a fraction
+	early=$(( 5 + ${watch_interval%.*} ))
 	for i in "${!stream_pods[@]}"; do
 		if kill -0 "${stream_pids[$i]}" 2>/dev/null; then
 			stream_dead_polls[$i]=0
-			stream_alive_at[$i]=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+			stream_alive_at[$i]="${poll_time_utc}"
 			continue
 		fi
 		if [ "${stream_dead_polls[$i]}" -eq 0 ]; then
-			if [ $(( now - stream_started_at[$i] )) -lt 5 ]; then
+			if [ $(( poll_time - stream_started_at[$i] )) -lt "${early}" ]; then
+				# 2^6 is past the cap already, and a larger count would overflow
 				stream_failures[$i]=$(( ${stream_failures[$i]:-0} + 1 ))
+				[ "${stream_failures[$i]}" -le 6 ] || stream_failures[$i]=6
 				delay=$(( 1 << stream_failures[$i] ))
 				[ "${delay}" -le 60 ] || delay=60
-				stream_retry_at[$i]=$(( now + delay ))
+				stream_retry_at[$i]=$(( poll_time + delay ))
 			else
 				stream_failures[$i]=0
 				stream_retry_at[$i]=0
@@ -933,22 +960,29 @@ function check_streams {
 # - a container that has no stream yet, once it has a containerID, with its whole log
 # - a new instance of a container, such as after a restart, with its whole log (#67)
 # - a container that still runs while its stream stopped, seen on two polls in a row, with the lines
-#   since the stream was last seen running, unless it has to wait after stopping early
-# The lines of the second the stream was last seen running can show twice.
+#   since the last poll that saw the stream running, unless it has to wait after stopping early
+# A resumed stream can repeat the lines of up to one interval and a second, since --since-time
+# starts at the last poll that saw the stream running, in whole seconds. It also assumes that this
+# computer's clock and the cluster's agree: a clock that is ahead loses lines, one behind repeats
+# them. When the status still shows the old instance as running after its stream stopped, the new
+# instance can be resumed first and then tailed again with its whole log, which repeats its lines.
 # When kubectl fails, nothing changes.
 function watch_pods {
-	local listing i pod_found container pod_containers indices id state now
+	local listing i pod_found container pod_containers indices id state status statuses index
 	listing=$(list_pods) || return 0
 	pods="${listing}"
+	statuses=$(container_statuses)
+	set_poll_time
 	check_streams
-	now=$(date +%s)
 	for pod_found in $(pods_to_tail); do
 		pod_containers=($(containers_of "${pod_found}"))
 		for container in ${pod_containers[@]}; do
-			read -r id state <<< "$(container_status "${pod_found}" "${container}")"
-			i=$(stream_index "${pod_found}" "${container}")
+			container_status "${pod_found}" "${container}"
+			id="${status%% *}"
+			state="${status#* }"
+			stream_index "${pod_found}" "${container}"
+			i="${index}"
 			if [ -z "${i}" ]; then
-				[ "${id}" != "-" ] || continue
 				add_stream "${pod_found}" "${container}" ${#pod_containers[@]} "false"
 				indices=("${!stream_pods[@]}")
 				i=${indices[${#indices[@]}-1]}
@@ -956,8 +990,8 @@ function watch_pods {
 			elif [ "${id}" != "-" ] && [ "${id}" != "${stream_ids[$i]}" ]; then
 				stream_ids[$i]="${id}"
 				begin_stream "${i}" all
-			elif [ "${state}" == "running" ] && [ "${stream_dead_polls[$i]}" -ge 2 ] && [ "${now}" -ge "${stream_retry_at[$i]:-0}" ]; then
-				begin_stream "${i}" "${stream_alive_at[$i]}"
+			elif [ "${state}" == "running" ] && [ "${stream_dead_polls[$i]}" -ge 2 ] && [ "${poll_time}" -ge "${stream_retry_at[$i]:-0}" ]; then
+				begin_stream "${i}" "${stream_alive_at[$i]}" resumed
 			fi
 		done
 	done
@@ -986,7 +1020,7 @@ command_to_run="( trap '' INT; run_streams ) & wait_for_streams \$!"
 kubetail_pid=$$
 
 # What run_streams uses, which bash under script gets with -b false
-streams_functions="wait_for_streams print_line output_closed announce colorize stream_logs start_stream run_streams start_streams watch_streams begin_stream stream_index check_streams watch_pods list_pods containers_of container_status pods_to_tail next_col add_stream"
+streams_functions="wait_for_streams print_line output_closed announce colorize stream_logs start_stream run_streams start_streams watch_streams begin_stream stream_index set_poll_time check_streams watch_pods list_pods containers_of container_statuses container_status pods_to_tail next_col add_stream"
 streams_variables="kubetail_pid initial_history KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end prefix show_color_index skip_colors selector pod grep_matcher containers pods pods_template watch watch_interval color_index stream_display_names stream_ids stream_pods stream_containers stream_prefixes stream_colors"
 
 # Kept for announce, since script replaces the stderr of the streams

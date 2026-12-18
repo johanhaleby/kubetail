@@ -541,6 +541,18 @@ descendant_states() {
 	grep -q "container web in pod app-2 is waiting to start" "${KUBETAIL_ERRORS}"
 }
 
+@test "doubles the wait each time a stream fails again" {
+	given_pods "app-1 web" "app-2 web"
+	KUBETAIL_WATCH_INTERVAL=0.5 FAKE_FAIL_PODS="app-2" start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	# Tries at about 0, 2 and 6 seconds, and the next one at 14. A fixed wait of 2 seconds would
+	# have tried 5 times by now.
+	sleep 9
+	local count
+	count=$(kubectl_logs_calls | grep -c 'logs app-2 ')
+	[ "${count}" -eq 3 ]
+}
+
 @test "resumes a stream that ends at once with exit 0 only once per wait, not every poll" {
 	given_pods "app-1 web"
 	FAKE_FOLLOW_PODS="nothing" start_kubetail app
