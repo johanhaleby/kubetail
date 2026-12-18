@@ -229,6 +229,16 @@ setup() {
 	assert_line "my-pod init-db"
 }
 
+@test "reads the containers of a pod by its literal name, not as a regex" {
+	# "db.v1 " as a regex would also match the row of "dbav1"
+	given_pods "dbav1 other" "db.v1 web"
+	run_kubetail '^db[.]v1$' -e regex -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "db.v1"
+	refute_line "db.v1 other"
+}
+
 @test "a pod with one container is shown by pod name only" {
 	given_pods "my-pod web"
 	run_kubetail my-pod -d
