@@ -20,7 +20,7 @@ logs_call() {
 	run_kubetail my-pod -f false
 	assert_finished
 	# -f false is given here, everything else is the default
-	[ "$(kubectl_logs_calls)" = "logs my-pod web -f=false --previous=false --since=10s --tail=-1 -n default" ]
+	[ "$(kubectl_logs_calls)" = "logs my-pod web -f=false --previous=false --tail=10 -n default" ]
 }
 
 @test "follows the logs by default and keeps running" {
@@ -89,8 +89,26 @@ logs_call() {
 	[[ "$(logs_call -f false --since 3h)" == *" --since=3h "* ]]
 }
 
-@test "an empty --since keeps the default" {
+@test "--since without a value means 10s" {
 	[[ "$(logs_call -f false --since '')" == *" --since=10s "* ]]
+}
+
+@test "--since on its own shows all lines of that time" {
+	[[ "$(logs_call -f false --since 5m)" != *"--tail"* ]]
+}
+
+@test "--since and --tail can be given together" {
+	local call
+	call=$(logs_call -f false --since 1h --tail 50)
+	[[ "${call}" == *" --since=1h "* ]]
+	[[ "${call}" == *" --tail=50 "* ]]
+}
+
+@test "shows the last 10 lines when neither --since nor --tail is given" {
+	local call
+	call=$(logs_call -f false)
+	[[ "${call}" == *" --tail=10 "* ]]
+	[[ "${call}" != *"--since"* ]]
 }
 
 @test "KUBETAIL_SINCE sets the default for --since" {
@@ -102,8 +120,32 @@ logs_call() {
 	[[ "$(logs_call -f false --tail 5)" == *" --tail=5 "* ]]
 }
 
-@test "an empty --tail keeps the default" {
-	[[ "$(logs_call -f false --tail '')" == *" --tail=-1 "* ]]
+@test "--tail without a value means 10" {
+	[[ "$(logs_call -f false --tail '')" == *" --tail=10 "* ]]
+}
+
+@test "--tail -1 shows all lines" {
+	local call
+	call=$(logs_call -f false --tail -1)
+	[[ "${call}" == *" --tail=-1 "* ]]
+	[[ "${call}" != *"--since"* ]]
+}
+
+@test "--tail 0 shows no old lines" {
+	[[ "$(logs_call -f false --tail 0)" == *" --tail=0 "* ]]
+}
+
+@test "KUBETAIL_SINCE and KUBETAIL_TAIL set to empty count as not set" {
+	export KUBETAIL_SINCE="" KUBETAIL_TAIL=""
+	[[ "$(logs_call -f false)" == *" --tail=10 "* ]]
+}
+
+@test "KUBETAIL_SINCE alone turns off the default line limit" {
+	export KUBETAIL_SINCE=2h
+	local call
+	call=$(logs_call -f false)
+	[[ "${call}" == *" --since=2h "* ]]
+	[[ "${call}" != *"--tail"* ]]
 }
 
 @test "KUBETAIL_TAIL sets the default for --tail" {
