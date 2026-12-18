@@ -293,3 +293,55 @@ pods_template() {
 	cat "${out}"
 	[ "${found}" = true ]
 }
+
+@test "watching tails the pod that replaces a deleted pod of a Deployment" {
+	kubectl delete deployment replaced --namespace "${NAMESPACE}" --ignore-not-found --wait=true
+	kubectl create deployment replaced --namespace "${NAMESPACE}" --image=busybox:1.36 -- sh -c 'echo "started $(hostname)"; sleep 3600'
+	kubectl rollout status deployment replaced --namespace "${NAMESPACE}" --timeout=120s
+	local first
+	first=$(kubectl get pods --namespace "${NAMESPACE}" --selector app=replaced --output=jsonpath='{.items[0].metadata.name}')
+	local out="${BATS_TEST_TMPDIR}/output"
+	KUBETAIL_WATCH=true "${REPO_ROOT}/test/helpers/run-isolated" 200 "${KUBETAIL}" replaced -b false > "${out}" 2>&1 &
+	local runner=$!
+	local i
+	for i in $(seq 1 30); do
+		grep -q "started ${first}" "${out}" && break
+		sleep 1
+	done
+	kubectl delete pod "${first}" --namespace "${NAMESPACE}" --wait=false
+	local found=false
+	for i in $(seq 1 150); do
+		if grep "started replaced-" "${out}" | grep -qv "started ${first}"; then
+			found=true
+			break
+		fi
+		sleep 1
+	done
+	kill -TERM -- "-$(pgrep -P "${runner}")" 2>/dev/null || true
+	wait "${runner}" || true
+	kubectl delete deployment replaced --namespace "${NAMESPACE}" --wait=false || true
+	cat "${out}"
+	[ "${found}" = true ]
+}
+
+@test "watching tails a container again after it restarted (#67)" {
+	kubectl delete pod restarter --namespace "${NAMESPACE}" --ignore-not-found --wait=true
+	kubectl run restarter --namespace "${NAMESPACE}" --image=busybox:1.36 --restart=Always -- sh -c 'echo "instance $(cat /proc/sys/kernel/random/uuid)"; sleep 5; exit 1'
+	kubectl wait --namespace "${NAMESPACE}" --for=condition=Ready pod/restarter --timeout=120s
+	local out="${BATS_TEST_TMPDIR}/output"
+	KUBETAIL_WATCH=true "${REPO_ROOT}/test/helpers/run-isolated" 200 "${KUBETAIL}" restarter -b false > "${out}" 2>&1 &
+	local runner=$!
+	local i found=false
+	for i in $(seq 1 150); do
+		if [ "$(grep -o 'instance [0-9a-f-]*' "${out}" | sort -u | wc -l)" -ge 2 ]; then
+			found=true
+			break
+		fi
+		sleep 1
+	done
+	kill -TERM -- "-$(pgrep -P "${runner}")" 2>/dev/null || true
+	wait "${runner}" || true
+	kubectl delete pod restarter --namespace "${NAMESPACE}" --wait=false || true
+	cat "${out}"
+	[ "${found}" = true ]
+}

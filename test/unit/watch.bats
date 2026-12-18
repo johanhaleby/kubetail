@@ -449,3 +449,103 @@ descendant_states() {
 	assert_output_contains "log from app-1/web"
 	refute_output_contains "unsupported call"
 }
+
+# --- restarts and resumes (#67) -----------------------------------------------
+
+@test "tails a new instance of a container after it restarted, with its whole log" {
+	given_pods "app-1 web:id-1"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	given_pods "app-1 web:id-2"
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 2 ]'
+	[[ "$(kubectl_logs_calls | tail -1)" == "logs app-1 web -f=true --previous=false --tail=-1 -n default" ]]
+	wait_for_polls 3
+	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 2 ]
+}
+
+@test "tails each instance of a crash-looping container once" {
+	given_pods "app-1 web:id-1:waiting"
+	FAKE_FOLLOW_PODS="nothing" start_kubetail app
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 1 ]'
+	given_pods "app-1 web:id-2:waiting"
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 2 ]'
+	wait_for_polls 3
+	given_pods "app-1 web:id-3:waiting"
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 3 ]'
+	wait_for_polls 3
+	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 3 ]
+}
+
+@test "waits for a containerID before it tails a container that starts later" {
+	given_pods "app-1 web"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	given_pods "app-1 web" "app-2 web::waiting"
+	wait_for_polls 3
+	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 1 ]
+	given_pods "app-1 web" "app-2 web:id-1"
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+}
+
+@test "resumes a stream that stopped while its container still runs, from when it last ran" {
+	given_pods "app-1 web"
+	local before
+	before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	# The first stream ends at once, the container keeps running
+	FAKE_FOLLOW_PODS="nothing" start_kubetail app
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 2 ]'
+	local resumed
+	resumed=$(kubectl_logs_calls | tail -1)
+	[[ "${resumed}" =~ ^"logs app-1 web -f=true --previous=false --since-time="([0-9T:Z-]+)" -n default"$ ]]
+	local since_time="${BASH_REMATCH[1]}"
+	# RFC 3339 in UTC, and not earlier than kubetail started
+	[[ "${since_time}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+	[[ ! "${since_time}" < "${before}" ]]
+	# Neither the default --tail nor --since
+	[[ "${resumed}" != *"--tail"* ]]
+	[[ "${resumed}" != *"--since="* ]]
+}
+
+@test "resumes from the last poll at which the stream still ran" {
+	given_pods "app-1 web"
+	FAKE_FOLLOW_SECONDS=2 start_kubetail app
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 1 ]'
+	sleep 1.5
+	local alive
+	alive=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	sleep 0.3
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 2 ]'
+	local since_time
+	since_time=$(kubectl_logs_calls | tail -1 | grep -oE -- '--since-time=[^ ]+' | cut -d= -f2)
+	# The stream ran for 2 seconds, polls are every 0.2 seconds
+	[[ ! "${since_time}" < "${alive}" ]]
+}
+
+@test "doesn't resume a stream whose container has stopped" {
+	given_pods "app-1 web:id-1:terminated"
+	FAKE_FOLLOW_PODS="nothing" start_kubetail app
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 1 ]'
+	wait_for_polls 5
+	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 1 ]
+}
+
+@test "waits longer each time before it starts a stream that keeps failing" {
+	given_pods "app-1 web" "app-2 web"
+	FAKE_FAIL_PODS="app-2" start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	# 2 seconds before the second try, 4 before the third
+	sleep 3
+	local count
+	count=$(kubectl_logs_calls | grep -c 'logs app-2 ')
+	[ "${count}" -ge 1 ] && [ "${count}" -le 2 ]
+	grep -q "container web in pod app-2 is waiting to start" "${KUBETAIL_ERRORS}"
+}
+
+@test "resumes a stream that ends at once with exit 0 only once per wait, not every poll" {
+	given_pods "app-1 web"
+	FAKE_FOLLOW_PODS="nothing" start_kubetail app
+	sleep 3
+	local count
+	count=$(kubectl_logs_calls | wc -l | tr -d ' ')
+	[ "${count}" -ge 2 ] && [ "${count}" -le 3 ]
+}
