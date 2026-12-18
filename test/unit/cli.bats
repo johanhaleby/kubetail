@@ -10,6 +10,13 @@ load ../helpers/common
 	assert_output_contains "examples:"
 }
 
+@test "prints usage when called without arguments and kubectl is not installed" {
+	KUBECTL_BIN=no-such-kubectl run_kubetail
+	[ "$status" -eq 1 ]
+	assert_output_contains "examples:"
+	refute_output_contains "kubectl is not installed"
+}
+
 @test "-h prints usage and succeeds" {
 	run_kubetail -h
 	assert_success
