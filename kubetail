@@ -618,7 +618,8 @@ function kill_kubectl_processes {
 # trap then too. An INT trap wouldn't run when kubetail exits for another reason.
 trap kill_kubectl_processes EXIT
 
-pods=$(list_pods)
+# kubectl prints why it failed, such as a context that does not exist
+pods=$(list_pods) || exit 1
 pods_found=($(pods_to_tail))
 
 if [ ${#pods_found[@]} -eq 0 ]; then

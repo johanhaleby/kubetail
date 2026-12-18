@@ -346,3 +346,12 @@ errors() {
 	wait_until '[ -z "$(followers)" ]'
 	wait_until '! pgrep -f "sleep ${KUBETAIL_WATCH_INTERVAL}" > /dev/null'
 }
+
+@test "exits with 1 when the first kubectl get pods fails, also while watching" {
+	given_pods "app-1 web"
+	export FAKE_GET_PODS_FAILS="${BATS_TEST_TMPDIR}/get-pods-fails"
+	touch "${FAKE_GET_PODS_FAILS}"
+	KUBETAIL_WATCH=true KUBETAIL_TIMEOUT=5 run_kubetail app
+	[ "$status" -eq 1 ]
+	[ -z "$(kubectl_logs_calls)" ]
+}
