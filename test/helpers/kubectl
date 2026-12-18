@@ -12,6 +12,10 @@
 #                           container that has no status yet. A name that starts with "+" is an
 #                           ephemeral container. The file can change during a test.
 #   FAKE_SELECTOR_PODS      Space separated pod names returned when --selector is used
+#   FAKE_SELECTOR_FILE      File that holds FAKE_SELECTOR_PODS instead, so that it can change during
+#                           a test
+#   FAKE_GET_PODS_FAILS     When this file exists, "get pods" fails like kubectl does when the
+#                           cluster can't be reached
 #   FAKE_CONFIG_NAMESPACE   Namespace returned by "config view --minify"
 #   FAKE_CONTEXT_NAMESPACES Namespaces of other contexts, "<context>:<namespace> ...",
 #                           returned by "config view --minify --context=<context>". A context
@@ -117,9 +121,16 @@ case "$1 $2" in
 "get pods")
 	if [[ "$*" == *'{.metadata.name}{"\t"}{.status.phase}'* ]]; then
 		# The template kubetail finds the pods and containers with
+		if [ -n "${FAKE_GET_PODS_FAILS}" ] && [ -f "${FAKE_GET_PODS_FAILS}" ]; then
+			echo "The connection to the server localhost:8080 was refused" >&2
+			exit 1
+		fi
 		[ -f "${FAKE_PODS_FILE}" ] || exit 0
 		while read -r name tokens; do
 			[ -n "$name" ] || continue
+			if [ -n "${FAKE_SELECTOR_FILE}" ]; then
+				FAKE_SELECTOR_PODS=$(cat "${FAKE_SELECTOR_FILE}")
+			fi
 			if has_arg --selector "$@" && [[ " ${FAKE_SELECTOR_PODS} " != *" ${name} "* ]]; then
 				continue
 			fi

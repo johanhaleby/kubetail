@@ -46,6 +46,8 @@ setup() {
 	export TERM=xterm-256color
 	export KUBETAIL_COLORED_OUTPUT=false
 	export KUBETAIL_NAMESPACE="${NAMESPACE}"
+	# Without watching, kubetail ends when its streams end. The tests of watching turn it on.
+	export KUBETAIL_WATCH=false
 }
 
 # Runs kubetail in its own process group with a timeout (see test/helpers/run-isolated)
@@ -262,4 +264,28 @@ pods_template() {
 	run_kubetail single-container -b false -f false --since 1h --tail 1
 	assert_finished
 	assert_output_contains "[single-container] main line"
+}
+
+@test "watching tails a pod that is created after kubetail started" {
+	kubectl delete pod late-pod --namespace "${NAMESPACE}" --ignore-not-found --wait=true
+	local out="${BATS_TEST_TMPDIR}/output"
+	# -b false, so that the lines reach the file while kubetail runs
+	KUBETAIL_WATCH=true "${REPO_ROOT}/test/helpers/run-isolated" 150 "${KUBETAIL}" late-pod -b false > "${out}" 2>&1 &
+	local runner=$!
+	sleep 3
+	grep -q "Waiting for pods matching late-pod" "${out}"
+	kubectl run late-pod --namespace "${NAMESPACE}" --image=busybox:1.36 --restart=Never -- sh -c 'echo "late pod line"; sleep 3600'
+	local i found=false
+	for i in $(seq 1 120); do
+		if grep -q "late pod line" "${out}"; then
+			found=true
+			break
+		fi
+		sleep 1
+	done
+	kill -TERM -- "-$(pgrep -P "${runner}")" 2>/dev/null || true
+	wait "${runner}" || true
+	kubectl delete pod late-pod --namespace "${NAMESPACE}" --wait=false || true
+	cat "${out}"
+	[ "${found}" = true ]
 }

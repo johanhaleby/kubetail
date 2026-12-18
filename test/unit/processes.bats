@@ -11,55 +11,7 @@ setup() {
 }
 
 teardown() {
-	# kubetail runs in its own process group, so a test that fails before kubetail has stopped
-	# leaves nothing behind once that group is stopped
-	[ -z "${KUBETAIL_PID}" ] || kill -TERM -- "-${KUBETAIL_PID}" 2>/dev/null || true
-	pkill -f "sleep ${FAKE_FOLLOW_SECONDS}" || true
-	if [ -n "${RUNNER_PID}" ]; then
-		kill "${RUNNER_PID}" 2>/dev/null || true
-		wait "${RUNNER_PID}" 2>/dev/null || true
-	fi
-}
-
-followers() {
-	pgrep -f "sleep ${FAKE_FOLLOW_SECONDS}" || true
-}
-
-# Runs the command given as a string until it succeeds, for at most 5 seconds
-wait_until() {
-	local i
-	for i in $(seq 1 50); do
-		eval "$1" && return 0
-		sleep 0.1
-	done
-	echo "timed out waiting for: $1" >&2
-	return 1
-}
-
-# The descendants of process $1
-descendants_of() {
-	local processes child
-	processes=$(ps -A -o pid= -o ppid=)
-	for child in $(awk -v parent="$1" '$2 == parent { print $1 }' <<< "${processes}"); do
-		descendants_of "${child}"
-		echo "${child}"
-	done
-}
-
-# Starts kubetail in the background, in its own process group, and sets KUBETAIL_PID
-start_kubetail() {
-	"${HELPERS}/run-isolated" 30 "${KUBETAIL}" "$@" > "${BATS_TEST_TMPDIR}/output" 2>&1 &
-	RUNNER_PID=$!
-	wait_until '[ -n "$(pgrep -P "${RUNNER_PID}")" ]'
-	KUBETAIL_PID=$(pgrep -P "${RUNNER_PID}")
-}
-
-none_alive() {
-	local pid
-	for pid in "$@"; do
-		kill -0 "${pid}" 2>/dev/null && return 1
-	done
-	return 0
+	stop_started_kubetail
 }
 
 @test "stops the kubectl processes it started when it is terminated" {
@@ -111,9 +63,8 @@ none_alive() {
 	wait_until '[ -z "$(followers)" ]'
 }
 
-@test "stops its whole process group when ps is not installed" {
-	unset KUBECTL_BIN
-	given_pods "my-pod app"
+# Writes a kubetail that runs with a PATH without ps, and prints its path
+kubetail_without_ps() {
 	local dir
 	dir="${BATS_TEST_TMPDIR}/no-ps-bin"
 	mkdir -p "$dir"
@@ -127,8 +78,25 @@ none_alive() {
 	# exec keeps the process id, so KUBETAIL_PID is kubetail itself
 	printf '#!/bin/bash\nexec /usr/bin/env PATH="%s" "%s" "$@"\n' "$dir" "${KUBETAIL}" > "${BATS_TEST_TMPDIR}/kubetail-without-ps"
 	chmod +x "${BATS_TEST_TMPDIR}/kubetail-without-ps"
-	KUBETAIL="${BATS_TEST_TMPDIR}/kubetail-without-ps" start_kubetail my-pod
+	echo "${BATS_TEST_TMPDIR}/kubetail-without-ps"
+}
+
+@test "stops its whole process group when ps is not installed" {
+	unset KUBECTL_BIN
+	given_pods "my-pod app"
+	KUBETAIL="$(kubetail_without_ps)" start_kubetail my-pod
 	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	kill -TERM "${KUBETAIL_PID}"
+	wait_until '[ -z "$(followers)" ]'
+}
+
+@test "stops the streams it started while watching when ps is not installed" {
+	unset KUBECTL_BIN
+	given_pods "my-pod app"
+	KUBETAIL_WATCH=true KUBETAIL_WATCH_INTERVAL=0.2 KUBETAIL="$(kubetail_without_ps)" start_kubetail my-pod
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	given_pods "my-pod app" "my-pod-2 app"
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
 	kill -TERM "${KUBETAIL_PID}"
 	wait_until '[ -z "$(followers)" ]'
 }
