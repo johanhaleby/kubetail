@@ -403,7 +403,18 @@ errors() {
 	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
 	given_pods "app-1 web" "app-2 web"
 	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
-	! grep -q "syntax error" "${KUBETAIL_ERRORS}"
+	! grep -q "error" "${KUBETAIL_ERRORS}"
+}
+
+@test "KUBETAIL_WATCH_INTERVAL can have a leading 0 that isn't read as octal" {
+	given_pods "app-1 web"
+	KUBETAIL_WATCH_INTERVAL=08 start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	given_pods "app-1 web" "app-2 web"
+	# The first poll is after 8 seconds
+	sleep 9
+	[ "$(followers | wc -l)" -eq 2 ]
+	! grep -q "error" "${KUBETAIL_ERRORS}"
 }
 
 @test "names the container it waits for with -c" {

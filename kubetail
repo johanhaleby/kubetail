@@ -928,9 +928,10 @@ function set_poll_time {
 # comes back with the same name is tailed again.
 function check_streams {
 	local i delay early whole
-	# Seconds, as a whole number, since the interval can be a fraction such as .5
+	# Seconds, as a whole number, since the interval can be a fraction such as .5, or 08, which
+	# would be octal without 10#
 	whole="${watch_interval%.*}"
-	early=$(( 5 + ${whole:-0} ))
+	early=$(( 5 + 10#${whole:-0} ))
 	for i in "${!stream_pods[@]}"; do
 		if kill -0 "${stream_pids[$i]}" 2>/dev/null; then
 			stream_dead_polls[$i]=0
