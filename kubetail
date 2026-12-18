@@ -355,6 +355,13 @@ if ! find_kubectl; then
 	exit 1
 fi
 
+# Every kubectl call uses the context that is current when kubetail starts, so that switching contexts
+# while it watches doesn't add pods from another cluster to the streams. Without a current context,
+# such as inside a pod, kubectl picks as before.
+if [ -z "${context}" ]; then
+	context=$(${KUBECTL_BIN} config current-context 2>/dev/null) || context=""
+fi
+
 if [ -z "${namespace_arg}" ]; then
 	namespace_arg="-n $(calculate_default_namespace)"
 fi

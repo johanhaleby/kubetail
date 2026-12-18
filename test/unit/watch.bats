@@ -427,3 +427,14 @@ descendant_states() {
 	[[ "$(descendant_states)" != *T* ]]
 	kill -0 "${KUBETAIL_PID}"
 }
+
+@test "keeps using the context that was current when it started" {
+	export FAKE_CURRENT_CONTEXT=cluster-a FAKE_CONTEXT_NAMESPACES="cluster-a:default cluster-b:default"
+	given_pods "app-1 web"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	export FAKE_CURRENT_CONTEXT=cluster-b
+	given_pods "app-1 web" "app-2 web"
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+	! grep "get pods\|logs " "${FAKE_KUBECTL_LOG}" | grep -v -- "--context=cluster-a"
+}
