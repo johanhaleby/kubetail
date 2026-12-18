@@ -187,3 +187,16 @@ logs_call() {
 	calls=$(kubectl_logs_calls | cut -d ' ' -f1-3 | sort)
 	[ "$calls" = "$(printf 'logs app-1 sidecar\nlogs app-1 web\nlogs app-2 web')" ]
 }
+
+@test "-b false passes the same arguments to kubectl logs as -b true" {
+	local args=(-t int1-context -n team-c -s 5m --tail 3 -p true --timestamps -f false)
+	run_kubetail my-pod "${args[@]}" -b true
+	assert_finished
+	local buffered
+	buffered=$(kubectl_logs_calls)
+	[ "${buffered}" = "--context=int1-context logs my-pod web -f=false --previous=true --since=5m --tail=3 --namespace team-c --timestamps" ]
+	: > "${FAKE_KUBECTL_LOG}"
+	run_kubetail my-pod "${args[@]}" -b false
+	assert_finished
+	[ "$(kubectl_logs_calls)" = "${buffered}" ]
+}

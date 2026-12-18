@@ -292,6 +292,18 @@ e() { reset_color; }
 	assert_line "[app-1] main started"
 }
 
+@test "-j accepts a selector with a single quote" {
+	given_logs app-1 web '{"name":"kubetail"}'
+	run_kubetail app-1 -k false -j ".name + \"'s logs\"" -f false
+	assert_line "[app-1] kubetail's logs"
+}
+
+@test "-j accepts a selector with a single quote with -b false" {
+	given_logs app-1 web '{"name":"kubetail"}'
+	run_kubetail app-1 -k false -j ".name + \"'s logs\"" -f false -b false
+	[[ "$output" == *"[app-1] kubetail's logs"* ]]
+}
+
 @test "KUBETAIL_JQ_SELECTOR sets the default jq selector" {
 	given_logs app-1 web '{"message":"from env"}'
 	KUBETAIL_JQ_SELECTOR=.message run_kubetail app-1 -k false -f false
@@ -360,4 +372,12 @@ e() { reset_color; }
 	run_kubetail app -k false -b true -f false
 	assert_finished
 	assert_line "[app-1] log from app-1/web"
+}
+
+@test "prints a log line that looks like an echo option as it is" {
+	given_logs app-1 web "-n" "-e"
+	run_kubetail app-1 -k false -P false -f false
+	assert_finished
+	assert_line "-n"
+	assert_line "-e"
 }
