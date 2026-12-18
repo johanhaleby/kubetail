@@ -32,8 +32,11 @@ calculate_default_namespace() {
 	echo "${KUBETAIL_NAMESPACE:-${config_namespace:-default}}"
 }
 
-# Sets default color ouput to 'false' if output is not a terminal
-if [ -t 1 ] && [ -n "$(tput colors)" ] && [ "$(tput colors)" -ge 8 ]; then
+# Colors are on by default when $TERM supports them, also when the output is piped or written to a
+# file. NO_COLOR (https://no-color.org) turns them off, while -k and KUBETAIL_COLORED_OUTPUT still win.
+if [ -n "${NO_COLOR}" ]; then
+    terminal_aware_default_color=false
+elif [ -n "$(tput colors 2>/dev/null)" ] && [ "$(tput colors)" -ge 8 ]; then
     terminal_aware_default_color=line
 else
     terminal_aware_default_color=false
@@ -78,7 +81,7 @@ selector=()
 regex='substring'
 previous="${default_previous}"
 since="${default_since}"
-version="1.6.23-SNAPSHOT"
+version="2.0.0"
 dryrun=false
 cluster=""
 namespace_arg=""
@@ -117,7 +120,7 @@ where:
                             example: --jq \".logger + \\\" \\\" + .message\"
     -k, --colored-output    Use colored output (pod|line|loglevel|false).
                             pod = only color pod name, line = color entire line, loglevel = color pod name + log content based on log levels, false = don't use any colors.
-                            Defaults to ${default_colored_output}.
+                            Defaults to ${default_colored_output}. NO_COLOR or KUBETAIL_COLORED_OUTPUT=false turns colors off.
     -z, --skip-colors       Comma-separated list of colors to not use in output.
                             If you have green foreground on black, this will skip dark grey and some greens: -z 2,8,10
                             Defaults to: ${default_skip_colors}.

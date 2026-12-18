@@ -19,6 +19,7 @@ common_setup() {
 
 	# A terminal type is needed for tput; colors are tested explicitly with -k
 	export TERM=xterm-256color
+	unset NO_COLOR
 
 	# Make sure that no KUBETAIL_* settings from the environment leak into the tests
 	local var

@@ -163,7 +163,13 @@ Example:
 
 	$ kubetail app2 -k false
 
-When the output isn't a terminal, for example when it's piped to another command or written to a file, the default is `false`. Pass `-k line` to keep the colors, for example with `kubetail app2 -k line | less -R`.
+Colors are on whenever `$TERM` supports them, also when the output is piped, so `kubetail app2 | grep error` and `kubetail app2 | less -R` keep them. To turn them off:
+
+- `-k false` for one run, for example when you write the logs to a file
+- `KUBETAIL_COLORED_OUTPUT=false` for every run
+- `NO_COLOR=1`, the [convention](https://no-color.org) that many command line tools follow
+
+`-k` and `KUBETAIL_COLORED_OUTPUT` win over `NO_COLOR`.
 
 If you find that some colors are difficult to see then they can be skipped by supplying the color index either to the `-z` flag or by setting the `KUBETAIL_SKIP_COLORS` environment variable (either choice could be comma separated). To find the color index you'd like to skip more easily, set the `-i` flag to `true` (`-i true`) or set the `KUBETAIL_SHOW_COLOR_INDEX` environment variable to `true` (`KUBETAIL_SHOW_COLOR_INDEX=true`). This will print the color index as a prefix to the pod name (e.g. `[3:my-pod-12341] some log` where `3` is the index of the color). This is also helpful if you suffer from color blindness since the index will always be printed with the default terminal color.
 	
@@ -191,6 +197,22 @@ kubetail can take default option values from environment variables matching the 
     KUBETAIL_SHOW_COLOR_INDEX
     KUBETAIL_WATCH
     KUBETAIL_WATCH_INTERVAL (seconds between the looks for new pods, 2 by default)
+
+## Changes in 2.0.0
+
+- kubetail watches for new pods and containers while it follows the logs, and tails restarted containers again (see [Watching](#watching)). `-w false` turns this off.
+- When no pod matches, kubetail waits for one instead of exiting with 1, and a pod that comes later shows its whole log. `-w false` keeps the old behaviour.
+- kubetail starts with the last 10 lines of each container, instead of the last 10 seconds.
+- A pending pod is tailed once one of its containers has started, for example its init container. Pods that have failed or succeeded are left out.
+- `-c` tails only the pods that have the container. Without watching, kubetail exits with 1 when no pod has it.
+- With `-w false`, kubetail stops once all of its streams have ended. Before, it kept running, and on macOS `tail` used a whole CPU core.
+- kubetail stops when its output is closed, as with `kubetail app2 | head`.
+- kubetail uses the kubectl context that was current when it started, also after you switch contexts.
+- `NO_COLOR` turns the colors off.
+- A search term that grep can't use, such as `'['` with `-e regex`, exits with 1.
+- Ctrl+C ends kubetail by SIGINT, so in `kubetail app2; next` the shell doesn't run `next`.
+- When a stream stops while its container still runs, kubetail resumes it from the last time it saw it running, so a few lines can show twice. A stream that keeps failing is retried after 2, 4, 8 and up to 60 seconds.
+- Many bug fixes, see the closed issues.
 
 ## Development
 
