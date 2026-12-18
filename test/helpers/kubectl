@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Fake kubectl used by the unit tests. It never talks to a cluster.
+#
+# Every invocation is appended to $FAKE_KUBECTL_LOG, one line per call, with
+# the arguments separated by a single space.
+#
+# Behaviour is driven by these environment variables:
+#   FAKE_PODS_FILE          File with one pod per line: "<pod-name> <container>..."
+#   FAKE_SELECTOR_PODS      Space separated pod names returned when --selector is used
+#   FAKE_CONFIG_NAMESPACE   Namespace returned by "config view --minify"
+#   FAKE_CONTEXT_NAMESPACES Namespaces of other contexts, "<context>:<namespace> ...",
+#                           returned by "config view --minify --context=<context>"
+#   FAKE_LOGS_DIR           Directory with "<pod>_<container>.log" files; when a file
+#                           is missing, "log from <pod>/<container>" is printed
+#   FAKE_CONTEXTS           Newline separated contexts for "config get-contexts"
+#   FAKE_NAMESPACES         Space separated namespaces for "get namespaces"
+
+printf '%s\n' "$*" >> "${FAKE_KUBECTL_LOG:-/dev/null}"
+
+pod_names() {
+	[ -f "${FAKE_PODS_FILE}" ] || return 0
+	cut -d ' ' -f1 "${FAKE_PODS_FILE}"
+}
+
+has_arg() {
+	local wanted="$1"
+	shift
+	local arg
+	for arg in "$@"; do
+		[[ "$arg" == "$wanted" ]] && return 0
+	done
+	return 1
+}
+
+context=""
+for arg in "$@"; do
+	case "$arg" in
+	--context=*) context="${arg#--context=}" ;;
+	esac
+done
+
+# Strip global flags that may appear before the sub command (e.g. --context=x)
+args=()
+for arg in "$@"; do
+	args+=("$arg")
+done
+while [[ ${#args[@]} -gt 0 && "${args[0]}" == --* ]]; do
+	args=("${args[@]:1}")
+done
+set -- "${args[@]}"
+
+case "$1 $2" in
+"config view")
+	if [ -n "$context" ]; then
+		for entry in ${FAKE_CONTEXT_NAMESPACES}; do
+			[ "${entry%%:*}" = "$context" ] && printf '%s' "${entry#*:}"
+		done
+	else
+		printf '%s' "${FAKE_CONFIG_NAMESPACE}"
+	fi
+	;;
+"config get-contexts")
+	printf '%s\n' "${FAKE_CONTEXTS}"
+	;;
+"get namespaces")
+	printf '%s\n' ${FAKE_NAMESPACES}
+	;;
+"get pods")
+	if [[ "$*" == *"{range .items[*]}{.metadata.name} {.spec['containers', 'initContainers'][*].name}"* ]]; then
+		# Real kubectl prints the "\n" in this template literally, kubetail expands it with "echo -e"
+		[ -f "${FAKE_PODS_FILE}" ] || exit 0
+		while IFS= read -r line; do
+			[ -n "$line" ] && printf '%s \\n' "$line"
+		done < "${FAKE_PODS_FILE}"
+	elif [[ "$*" == *"--output=jsonpath={.items[*].metadata.name}"* ]]; then
+		if has_arg --selector "$@"; then
+			printf '%s' "${FAKE_SELECTOR_PODS}"
+		else
+			pod_names | tr '\n' ' '
+		fi
+	elif [[ "$*" == *"{range .items[*].metadata.name}"* ]]; then
+		# Used by the bash completion script
+		pod_names
+	elif has_arg --no-headers "$@"; then
+		# Plain table output, used by the fish and zsh completion scripts
+		pod_names | while read -r name; do
+			printf '%s   1/1   Running   0   1d\n' "$name"
+		done
+	else
+		echo "fake kubectl: unsupported 'get pods' call: $*" >&2
+		exit 1
+	fi
+	;;
+"logs "*)
+	pod="$2"
+	container="$3"
+	timestamps=false
+	has_arg --timestamps "$@" && timestamps=true
+	file="${FAKE_LOGS_DIR}/${pod}_${container}.log"
+	if [ -n "${FAKE_LOGS_DIR}" ] && [ -f "$file" ]; then
+		lines=$(cat "$file")
+	else
+		lines="log from ${pod}/${container}"
+	fi
+	while IFS= read -r line; do
+		if [ "$timestamps" = true ]; then
+			printf '2024-01-01T00:00:00.000000000Z %s\n' "$line"
+		else
+			printf '%s\n' "$line"
+		fi
+	done <<< "$lines"
+	;;
+*)
+	echo "fake kubectl: unsupported call: $*" >&2
+	exit 1
+	;;
+esac

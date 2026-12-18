@@ -1,0 +1,302 @@
+#!/usr/bin/env bats
+# What kubetail prints: prefixes, colors, jq parsing and line buffering.
+
+load ../helpers/common
+
+setup() {
+	common_setup
+	given_pods "app-1 web" "app-2 web"
+}
+
+# The escape sequences kubetail uses
+c() { color "$1"; }
+e() { reset_color; }
+
+@test "prefixes each line with the pod name" {
+	given_logs app-1 web "first line" "second line"
+	run_kubetail app -k false -f false
+	assert_finished
+	assert_line "[app-1] first line"
+	assert_line "[app-1] second line"
+	assert_line "[app-2] log from app-2/web"
+}
+
+@test "keeps the order of lines from one pod" {
+	given_logs app-1 web one two three four five
+	run_kubetail app-1 -k false -f false
+	assert_finished
+	local got
+	got=$(printf '%s\n' "${lines[@]}" | grep '^\[app-1\]')
+	[ "$got" = "$(printf '[app-1] %s\n' one two three four five)" ]
+}
+
+@test "prints the matched pods before the logs" {
+	run_kubetail app -k false -f false
+	assert_finished
+	[ "${lines[0]}" = "Will tail 2 logs..." ]
+	[ "${lines[1]}" = "app-1" ]
+	[ "${lines[2]}" = "app-2" ]
+}
+
+@test "the prefix contains the container name when a pod has several containers" {
+	given_pods "app-1 web sidecar"
+	given_logs app-1 sidecar "from sidecar"
+	run_kubetail app-1 -k false -f false
+	assert_line "[app-1 sidecar] from sidecar"
+	assert_line "[app-1 web] log from app-1/web"
+}
+
+@test "-P false leaves out the pod name prefix" {
+	given_logs app-1 web "first line"
+	run_kubetail app -k false -P false -f false
+	assert_finished
+	assert_line "first line"
+	assert_line "log from app-2/web"
+	refute_output_contains "[app-1]"
+}
+
+@test "KUBETAIL_PREFIX=false leaves out the pod name prefix" {
+	export KUBETAIL_PREFIX=false
+	run_kubetail app-1 -k false -f false
+	assert_line "log from app-1/web"
+}
+
+@test "--prefix true overrides KUBETAIL_PREFIX=false" {
+	export KUBETAIL_PREFIX=false
+	run_kubetail app-1 -k false --prefix true -f false
+	assert_line "[app-1] log from app-1/web"
+}
+
+@test "keeps leading whitespace and backslashes in log lines" {
+	given_logs app-1 web '   indented' 'C:\path\to\file' 'tab	separated'
+	run_kubetail app-1 -k false -f false
+	assert_line '[app-1]    indented'
+	assert_line '[app-1] C:\path\to\file'
+	assert_line '[app-1] tab	separated'
+}
+
+@test "does not expand shell syntax in log lines" {
+	given_logs app-1 web 'cost: $HOME $(echo injected) `echo injected` *'
+	run_kubetail app-1 -k false -f false
+	assert_line '[app-1] cost: $HOME $(echo injected) `echo injected` *'
+}
+
+# --- colors ------------------------------------------------------------------
+
+@test "-k false prints no escape sequences" {
+	run_kubetail app -k false -f false
+	refute_output_contains "${ESC}"
+}
+
+@test "-k line colors the whole line in one color per pod" {
+	given_logs app-1 web "hello"
+	given_logs app-2 web "world"
+	run_kubetail app -k line -f false
+	assert_finished
+	assert_line "$(c 1)app-1$(e)"
+	assert_line "$(c 2)app-2$(e)"
+	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) $(c 1)hello$(e)"
+	assert_line "$(c 2)[$(e)$(c 2)app-2]$(e) $(c 2)world$(e)"
+}
+
+@test "-k pod colors only the pod name" {
+	given_logs app-1 web "hello"
+	run_kubetail app -k pod -f false
+	assert_finished
+	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) hello"
+	assert_line "$(c 2)[$(e)$(c 2)app-2]$(e) log from app-2/web"
+}
+
+@test "--colored-output is the same as -k" {
+	given_logs app-1 web "hello"
+	run_kubetail app --colored-output pod -f false
+	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) hello"
+}
+
+@test "KUBETAIL_COLORED_OUTPUT sets the default color mode" {
+	given_logs app-1 web "hello"
+	KUBETAIL_COLORED_OUTPUT=pod run_kubetail app -f false
+	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) hello"
+}
+
+@test "an empty -k keeps the default color mode" {
+	given_logs app-1 web "hello"
+	KUBETAIL_COLORED_OUTPUT=false run_kubetail app -k "" -f false
+	assert_line "[app-1] hello"
+}
+
+@test "a single pod with a single container is not colored" {
+	given_logs app-1 web "hello"
+	run_kubetail app-1 -k line -f false
+	assert_finished
+	assert_line "$(e)[$(e)$(e)app-1]$(e) $(e)hello$(e)"
+	refute_output_contains "$(c 1)"
+}
+
+@test "each container gets its own color" {
+	given_pods "app-1 web sidecar"
+	given_logs app-1 web "from web"
+	given_logs app-1 sidecar "from sidecar"
+	run_kubetail app-1 -k pod -f false
+	assert_line "$(c 1)[$(e)$(c 1)app-1 web]$(e) from web"
+	assert_line "$(c 2)[$(e)$(c 2)app-1 sidecar]$(e) from sidecar"
+}
+
+@test "skips colors 7 and 8 by default" {
+	given_pods "p1 c" "p2 c" "p3 c" "p4 c" "p5 c" "p6 c" "p7 c" "p8 c"
+	run_kubetail p -k pod -d
+	assert_finished
+	assert_line "$(c 6)p6$(e)"
+	assert_line "$(c 9)p7$(e)"
+	assert_line "$(c 10)p8$(e)"
+	refute_output_contains "$(c 7)"
+	refute_output_contains "$(c 8)"
+}
+
+@test "-z skips the given colors" {
+	given_pods "p1 c" "p2 c" "p3 c"
+	run_kubetail p -k pod -z 1,2,4 -d
+	assert_finished
+	assert_line "$(c 3)p1$(e)"
+	assert_line "$(c 5)p2$(e)"
+	assert_line "$(c 6)p3$(e)"
+}
+
+@test "KUBETAIL_SKIP_COLORS sets the colors to skip" {
+	given_pods "p1 c" "p2 c"
+	KUBETAIL_SKIP_COLORS=1 run_kubetail p -k pod -d
+	assert_line "$(c 2)p1$(e)"
+	assert_line "$(c 3)p2$(e)"
+}
+
+@test "an empty -z keeps the default colors to skip" {
+	given_pods "p1 c" "p2 c" "p3 c" "p4 c" "p5 c" "p6 c" "p7 c"
+	run_kubetail p -k pod -z "" -d
+	assert_line "$(c 9)p7$(e)"
+}
+
+@test "-i true shows the color index in the prefix and the preview" {
+	given_logs app-1 web "hello"
+	run_kubetail app -k pod -i true -f false
+	assert_finished
+	assert_line "1:$(c 1)app-1$(e)"
+	assert_line "$(c 1)[$(e)1:$(c 1)app-1]$(e) hello"
+	assert_line "$(c 2)[$(e)2:$(c 2)app-2]$(e) log from app-2/web"
+}
+
+@test "KUBETAIL_SHOW_COLOR_INDEX=true shows the color index" {
+	KUBETAIL_SHOW_COLOR_INDEX=true run_kubetail app -k pod -d
+	assert_line "1:$(c 1)app-1$(e)"
+}
+
+@test "the color index matches the color when colors are skipped" {
+	given_pods "p1 c" "p2 c"
+	run_kubetail p -k pod -z 1 --show-color-index true -d
+	assert_line "2:$(c 2)p1$(e)"
+	assert_line "3:$(c 3)p2$(e)"
+}
+
+@test "-i true shows no index when colors are turned off" {
+	run_kubetail app -k false -i true -f false
+	assert_line "[app-1] log from app-1/web"
+}
+
+# --- log level colors ----------------------------------------------------------
+
+@test "-k loglevel colors log lines by level" {
+	given_logs app-1 web "INFO all good" "WARN careful" "ERROR broken" "SUCCESS done" "no level"
+	run_kubetail app -k loglevel -f false
+	assert_finished
+	local prefix
+	prefix="$(c 1)[$(e)$(c 1)app-1]$(e) "
+	assert_line "${prefix}INFO all good"
+	assert_line "${prefix}$(c 3)WARN careful$(e)"
+	assert_line "${prefix}$(c 1)ERROR broken$(e)"
+	assert_line "${prefix}$(c 2)SUCCESS done$(e)"
+	assert_line "${prefix}no level"
+}
+
+@test "-k loglevel recognizes lower case and short level names" {
+	given_logs app-1 web "a warning here" "an err here" "warn: x" "error: y"
+	run_kubetail app -k loglevel -f false
+	local prefix
+	prefix="$(c 1)[$(e)$(c 1)app-1]$(e) "
+	assert_line "${prefix}$(c 3)a warning here$(e)"
+	assert_line "${prefix}$(c 1)an err here$(e)"
+	assert_line "${prefix}$(c 3)warn: x$(e)"
+	assert_line "${prefix}$(c 1)error: y$(e)"
+}
+
+@test "-k loglevel only matches whole words" {
+	given_logs app-1 web "stderr output" "information" "forewarned"
+	run_kubetail app -k loglevel -f false
+	local prefix
+	prefix="$(c 1)[$(e)$(c 1)app-1]$(e) "
+	assert_line "${prefix}stderr output"
+	assert_line "${prefix}information"
+	assert_line "${prefix}forewarned"
+}
+
+@test "-k loglevel uses the first matching level in the order info, warn, error, success" {
+	given_logs app-1 web "INFO recovered from ERROR"
+	run_kubetail app -k loglevel -f false
+	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) INFO recovered from ERROR"
+}
+
+# --- jq --------------------------------------------------------------------------
+
+@test "-j parses JSON log lines with the jq selector" {
+	given_logs app-1 web '{"level":"info","message":"hello"}' '{"level":"warn","message":"careful"}'
+	run_kubetail app-1 -k false -j '.message' -f false
+	assert_finished
+	assert_line "[app-1] hello"
+	assert_line "[app-1] careful"
+}
+
+@test "-j prints lines that are not JSON unchanged" {
+	given_logs app-1 web 'plain text line' '{"message":"json"}'
+	run_kubetail app-1 -k false --jq '.message' -f false
+	assert_line "[app-1] plain text line"
+	assert_line "[app-1] json"
+}
+
+@test "-j supports expressions that build a string" {
+	given_logs app-1 web '{"logger":"main","message":"started"}'
+	run_kubetail app-1 -k false -j '.logger + " " + .message' -f false
+	assert_line "[app-1] main started"
+}
+
+@test "KUBETAIL_JQ_SELECTOR sets the default jq selector" {
+	given_logs app-1 web '{"message":"from env"}'
+	KUBETAIL_JQ_SELECTOR=.message run_kubetail app-1 -k false -f false
+	assert_line "[app-1] from env"
+}
+
+@test "-j works together with colors" {
+	given_logs app-1 web '{"message":"hello"}'
+	run_kubetail app -k pod -j .message -f false
+	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) hello"
+}
+
+# --- line buffering ------------------------------------------------------------------
+
+@test "-b false runs the tail through script and still prints the logs" {
+	given_logs app-1 web "unbuffered line"
+	run_kubetail app -k false -b false -f false
+	assert_finished
+	[[ "$output" == *"[app-1] unbuffered line"* ]]
+	[[ "$output" == *"[app-2] log from app-2/web"* ]]
+}
+
+@test "KUBETAIL_LINE_BUFFERED=false runs the tail through script" {
+	given_logs app-1 web "unbuffered line"
+	KUBETAIL_LINE_BUFFERED=false run_kubetail app-1 -k false -f false
+	assert_finished
+	[[ "$output" == *"[app-1] unbuffered line"* ]]
+}
+
+@test "-b true prints the logs" {
+	run_kubetail app -k false -b true -f false
+	assert_finished
+	assert_line "[app-1] log from app-1/web"
+}

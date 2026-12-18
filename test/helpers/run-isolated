@@ -1,0 +1,33 @@
+#!/usr/bin/env perl
+# Usage: run-isolated <timeout-seconds> <command> [args...]
+#
+# Runs the command in its own process group. kubetail ends with "kill 0",
+# which signals its whole process group; without this the test runner would
+# be killed too. When the timeout expires, the whole group is terminated and
+# the exit status is 124 (like GNU timeout).
+use strict;
+use warnings;
+use POSIX ();
+
+my $timeout = shift @ARGV;
+my $pid = fork();
+die "fork failed: $!" unless defined $pid;
+if ($pid == 0) {
+    setpgrp(0, 0);
+    exec @ARGV or die "exec failed: $!";
+}
+setpgrp($pid, $pid);
+
+my $timed_out = 0;
+local $SIG{ALRM} = sub {
+    $timed_out = 1;
+    kill 'TERM', -$pid;
+    sleep 1;
+    kill 'KILL', -$pid;
+};
+alarm $timeout;
+waitpid($pid, 0);
+my $status = $?;
+alarm 0;
+exit 124 if $timed_out;
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);

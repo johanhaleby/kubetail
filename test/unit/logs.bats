@@ -1,0 +1,135 @@
+#!/usr/bin/env bats
+# The arguments kubetail passes to "kubectl logs", and the environment
+# variables that change their defaults.
+
+load ../helpers/common
+
+setup() {
+	common_setup
+	export KUBETAIL_COLORED_OUTPUT=false
+	given_pods "my-pod web"
+}
+
+# The single "kubectl logs" call, after running kubetail with the given arguments
+logs_call() {
+	run_kubetail my-pod "$@"
+	kubectl_logs_calls
+}
+
+@test "uses the documented defaults for kubectl logs" {
+	run_kubetail my-pod -f false
+	assert_finished
+	# -f false is given here, everything else is the default
+	[ "$(kubectl_logs_calls)" = "logs my-pod web -f=false --previous=false --since=10s --tail=-1 -n default" ]
+}
+
+@test "follows the logs by default and keeps running" {
+	KUBETAIL_TIMEOUT=2 run_kubetail my-pod
+	# 124 means kubetail was still running when the timeout expired
+	[ "$status" -eq 124 ]
+	[[ "$(kubectl_logs_calls)" == *" -f=true "* ]]
+	assert_output_contains "[my-pod] log from my-pod/web"
+}
+
+@test "-f false prints the logs and exits" {
+	KUBETAIL_TIMEOUT=5 run_kubetail my-pod -f false
+	assert_finished
+	assert_line "[my-pod] log from my-pod/web"
+}
+
+@test "--follow false is the same as -f false" {
+	[[ "$(logs_call --follow false)" == *" -f=false "* ]]
+}
+
+@test "-f with any value other than false follows" {
+	[[ "$(KUBETAIL_TIMEOUT=2 logs_call -f yes)" == *" -f=true "* ]]
+}
+
+@test "KUBETAIL_FOLLOW=false turns off following" {
+	export KUBETAIL_FOLLOW=false
+	run_kubetail my-pod
+	assert_finished
+	[[ "$(kubectl_logs_calls)" == *" -f=false "* ]]
+}
+
+@test "-f true overrides KUBETAIL_FOLLOW=false" {
+	export KUBETAIL_FOLLOW=false
+	[[ "$(KUBETAIL_TIMEOUT=2 logs_call -f true)" == *" -f=true "* ]]
+}
+
+@test "-p true asks for the logs of the previous container" {
+	[[ "$(logs_call -f false -p true)" == *" --previous=true "* ]]
+}
+
+@test "-p without a value asks for the logs of the previous container" {
+	[[ "$(logs_call -f false -p)" == *" --previous=true "* ]]
+}
+
+@test "--previous false keeps the current container" {
+	[[ "$(logs_call -f false --previous false)" == *" --previous=false "* ]]
+}
+
+@test "KUBETAIL_PREVIOUS=true sets the default for --previous" {
+	export KUBETAIL_PREVIOUS=true
+	[[ "$(logs_call -f false)" == *" --previous=true "* ]]
+}
+
+@test "-s sets how old logs may be" {
+	[[ "$(logs_call -f false -s 5m)" == *" --since=5m "* ]]
+}
+
+@test "--since sets how old logs may be" {
+	[[ "$(logs_call -f false --since 3h)" == *" --since=3h "* ]]
+}
+
+@test "an empty --since keeps the default" {
+	[[ "$(logs_call -f false --since '')" == *" --since=10s "* ]]
+}
+
+@test "KUBETAIL_SINCE sets the default for --since" {
+	export KUBETAIL_SINCE=1h
+	[[ "$(logs_call -f false)" == *" --since=1h "* ]]
+}
+
+@test "--tail sets the number of lines" {
+	[[ "$(logs_call -f false --tail 5)" == *" --tail=5 "* ]]
+}
+
+@test "an empty --tail keeps the default" {
+	[[ "$(logs_call -f false --tail '')" == *" --tail=-1 "* ]]
+}
+
+@test "KUBETAIL_TAIL sets the default for --tail" {
+	export KUBETAIL_TAIL=100
+	[[ "$(logs_call -f false)" == *" --tail=100 "* ]]
+}
+
+@test "--timestamps asks kubectl for timestamps" {
+	run_kubetail my-pod -f false --timestamps
+	assert_finished
+	[[ "$(kubectl_logs_calls)" == *" --timestamps" ]]
+	assert_line "[my-pod] 2024-01-01T00:00:00.000000000Z log from my-pod/web"
+}
+
+@test "--timestamps true asks kubectl for timestamps" {
+	[[ "$(logs_call -f false --timestamps true)" == *" --timestamps" ]]
+}
+
+@test "--timestamps false is passed on as --timestamps=false" {
+	run_kubetail my-pod -f false --timestamps false
+	[[ "$(kubectl_logs_calls)" == *" --timestamps=false" ]]
+	assert_line "[my-pod] log from my-pod/web"
+}
+
+@test "no timestamps are asked for by default" {
+	[[ "$(logs_call -f false)" != *"--timestamps"* ]]
+}
+
+@test "starts one kubectl logs call per pod and container" {
+	given_pods "app-1 web sidecar" "app-2 web"
+	run_kubetail app -f false
+	assert_finished
+	local calls
+	calls=$(kubectl_logs_calls | cut -d ' ' -f1-3 | sort)
+	[ "$calls" = "$(printf 'logs app-1 sidecar\nlogs app-1 web\nlogs app-2 web')" ]
+}
