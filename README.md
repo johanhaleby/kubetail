@@ -201,6 +201,7 @@ kubetail can take default option values from environment variables matching the 
 ## Changes in 2.0.0
 
 - kubetail watches for new pods and containers while it follows the logs, and tails restarted containers again (see [Watching](#watching)). `-w false` turns this off.
+- When no pod matches, kubetail waits for one instead of exiting with 1, and a pod that comes later shows its whole log. `-w false` keeps the old behaviour.
 - kubetail starts with the last 10 lines of each container, instead of the last 10 seconds.
 - A pending pod is tailed once one of its containers has started, for example its init container. Pods that have failed or succeeded are left out.
 - `-c` tails only the pods that have the container. Without watching, kubetail exits with 1 when no pod has it.
@@ -208,6 +209,8 @@ kubetail can take default option values from environment variables matching the 
 - kubetail stops when its output is closed, as with `kubetail app2 | head`.
 - kubetail uses the kubectl context that was current when it started, also after you switch contexts.
 - `NO_COLOR` turns the colors off.
+- A search term that grep can't use, such as `'['` with `-e regex`, exits with 1.
+- Ctrl+C ends kubetail by SIGINT, so in `kubetail app2; next` the shell doesn't run `next`.
 - When a stream stops while its container still runs, kubetail resumes it from the last time it saw it running, so a few lines can show twice. A stream that keeps failing is retried after 2, 4, 8 and up to 60 seconds.
 - Many bug fixes, see the closed issues.
 
