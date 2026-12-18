@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
+# Succeeds if command $1 can be run. "command -v" works when hashing is turned off with "set +h",
+# but for a name it also prints a file on the PATH that isn't executable when it finds no other,
+# so a file it prints must also be executable.
+can_run() {
+	local found
+	found=$(command -v "$1" 2>/dev/null) || return 1
+	[[ "${found}" != */* ]] || [[ -f "${found}" && -x "${found}" ]]
+}
+
 # Sets KUBECTL_BIN to the first kubectl that is installed, unless it's already set, and succeeds
-# if KUBECTL_BIN can be run. "command -v" also fails for a path that doesn't exist or isn't
-# executable, and works when hashing is turned off with "set +h".
+# if KUBECTL_BIN can be run
 find_kubectl() {
 	if [ -z "${KUBECTL_BIN}" ]; then
-		if command -v kubectl >/dev/null 2>&1; then
+		if can_run kubectl; then
 			KUBECTL_BIN='kubectl'
-		elif command -v kubectl.exe >/dev/null 2>&1; then
+		elif can_run kubectl.exe; then
 			KUBECTL_BIN='kubectl.exe'
-		elif command -v microk8s >/dev/null 2>&1; then
+		elif can_run microk8s; then
 			KUBECTL_BIN='microk8s.kubectl'
 		fi
 	fi
-	[ -n "${KUBECTL_BIN}" ] && command -v "${KUBECTL_BIN}" >/dev/null 2>&1
+	[ -n "${KUBECTL_BIN}" ] && can_run "${KUBECTL_BIN}"
 }
 
 readonly PROGNAME=$(basename $0)

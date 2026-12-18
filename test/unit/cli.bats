@@ -164,6 +164,27 @@ isolated_path() {
 	assert_output_contains "kubectl is not installed"
 }
 
+@test "skips a kubectl on the PATH that is not executable" {
+	unset KUBECTL_BIN
+	given_pods "my-pod app"
+	local dir
+	dir=$(isolated_path kubectl.exe)
+	touch "$dir/kubectl"
+	run "${HELPERS}/run-isolated" 10 /usr/bin/env PATH="$dir" "${KUBETAIL}" my-pod -d
+	assert_finished
+	assert_output_contains "Will tail 1 logs..."
+}
+
+@test "fails when the only kubectl on the PATH is not executable" {
+	unset KUBECTL_BIN
+	local dir
+	dir=$(isolated_path)
+	touch "$dir/kubectl"
+	run "${HELPERS}/run-isolated" 10 /usr/bin/env PATH="$dir" "${KUBETAIL}" my-pod
+	[ "$status" -eq 1 ]
+	assert_output_contains "kubectl is not installed"
+}
+
 @test "--help says where the default namespace comes from when kubectl is not installed" {
 	KUBECTL_BIN=no-such-kubectl run_kubetail --help
 	assert_success
