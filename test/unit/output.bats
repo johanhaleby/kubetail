@@ -290,6 +290,34 @@ e() { reset_color; }
 	assert_line "$(c 1)[$(e)$(c 1)app-1]$(e) hello"
 }
 
+@test "-j with --timestamps keeps the timestamp in front of the jq result" {
+	given_logs app-1 web '{"message":"hello"}' 'plain text line'
+	run_kubetail app-1 -k false -j .message --timestamps -f false
+	assert_finished
+	assert_line "[app-1] 2024-01-01T00:00:00.000000000Z hello"
+	assert_line "[app-1] 2024-01-01T00:00:00.000000000Z plain text line"
+}
+
+@test "-j with --timestamps prints a JSON result on one line" {
+	given_logs app-1 web '{"message":{"a":1}}'
+	run_kubetail app-1 -k false -j .message --timestamps -f false
+	assert_line '[app-1] 2024-01-01T00:00:00.000000000Z {"a":1}'
+}
+
+@test "-j with --timestamps drops a line that the selector selects nothing from" {
+	given_logs app-1 web '{"level":"debug","message":"noise"}' '{"level":"info","message":"kept"}'
+	run_kubetail app-1 -k false -j 'select(.level == "info") | .message' --timestamps -f false
+	refute_output_contains "noise"
+	assert_line "[app-1] 2024-01-01T00:00:00.000000000Z kept"
+}
+
+@test "-j with --timestamps false parses the whole line" {
+	given_logs app-1 web '{"message":"hello"}'
+	run_kubetail app-1 -k false -j .message --timestamps false -f false
+	assert_line "[app-1] hello"
+	[[ "$(kubectl_logs_calls)" == *" --timestamps=false" ]]
+}
+
 # --- line buffering ------------------------------------------------------------------
 
 @test "-b false runs the tail through script and still prints the logs" {

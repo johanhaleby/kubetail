@@ -25,7 +25,6 @@ setup() {
 }
 
 @test "--timestamps works together with --jq (#142)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/142"
 	given_pods "my-pod web"
 	given_logs my-pod web '{"message":"hello"}'
 	run_kubetail my-pod -j .message --timestamps -f false
@@ -63,7 +62,6 @@ setup() {
 }
 
 @test "KUBETAIL_TIMESTAMPS=true asks kubectl for timestamps (#161)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/161"
 	given_pods "my-pod web"
 	KUBETAIL_TIMESTAMPS=true run_kubetail my-pod -f false
 	[[ "$(kubectl_logs_calls)" == *" --timestamps" ]]

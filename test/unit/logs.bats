@@ -122,6 +122,11 @@ logs_call() {
 	[[ "$(logs_call -f false --timestamps true)" == *" --timestamps" ]]
 }
 
+@test "KUBETAIL_TIMESTAMPS=false is passed on as --timestamps=false" {
+	KUBETAIL_TIMESTAMPS=false run_kubetail my-pod -f false
+	[[ "$(kubectl_logs_calls)" == *" --timestamps=false" ]]
+}
+
 @test "--timestamps false is passed on as --timestamps=false" {
 	run_kubetail my-pod -f false --timestamps false
 	[[ "$(kubectl_logs_calls)" == *" --timestamps=false" ]]
