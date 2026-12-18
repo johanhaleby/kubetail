@@ -115,21 +115,18 @@ setup() {
 }
 
 @test "--help and --version work when kubectl is not installed (#166)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/166"
 	KUBECTL_BIN=no-such-kubectl run_kubetail --version
 	assert_success
 	KUBECTL_BIN=no-such-kubectl run_kubetail --help
 	assert_success
 }
 
-@test "--help and --version do not call kubectl (#166)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/166"
+@test "--version does not call kubectl (#166)" {
 	run_kubetail --version
 	[ ! -s "${FAKE_KUBECTL_LOG}" ]
 }
 
 @test "reports a missing kubectl when KUBECTL_BIN is a path that does not exist (#167)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/167"
 	KUBECTL_BIN=/no/such/kubectl run_kubetail my-pod
 	[ "$status" -eq 1 ]
 	assert_output_contains "kubectl is not installed"
