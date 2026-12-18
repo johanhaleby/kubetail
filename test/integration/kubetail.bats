@@ -271,11 +271,15 @@ pods_template() {
 	local out="${BATS_TEST_TMPDIR}/output"
 	# -b false, so that the lines reach the file while kubetail runs
 	KUBETAIL_WATCH=true "${REPO_ROOT}/test/helpers/run-isolated" 150 "${KUBETAIL}" late-pod -b false > "${out}" 2>&1 &
-	local runner=$!
-	sleep 3
-	grep -q "Waiting for pods matching late-pod" "${out}"
+	local runner=$! i
+	local waited=false
+	for i in $(seq 1 30); do
+		grep -q "Waiting for pods matching late-pod" "${out}" && { waited=true; break; }
+		sleep 1
+	done
+	[ "${waited}" = true ]
 	kubectl run late-pod --namespace "${NAMESPACE}" --image=busybox:1.36 --restart=Never -- sh -c 'echo "late pod line"; sleep 3600'
-	local i found=false
+	local found=false
 	for i in $(seq 1 120); do
 		if grep -q "late pod line" "${out}"; then
 			found=true

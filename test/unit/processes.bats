@@ -132,3 +132,26 @@ kubetail_without_ps() {
 	kill -TERM "${KUBETAIL_PID}"
 	wait_until '[ -z "$(followers)" ]'
 }
+
+@test "dies of SIGINT on Ctrl+C, so that the shell that runs it stops too" {
+	given_pods "app-1 web" "app-2 web"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+	kill -INT -- "-${KUBETAIL_PID}"
+	local status=0
+	wait "${RUNNER_PID}" || status=$?
+	[ "${status}" -eq 130 ]
+	wait_until '[ -z "$(followers)" ]'
+}
+
+@test "stops when its output is closed, also while watching" {
+	mkdir -p "${BATS_TEST_TMPDIR}/logs"
+	seq 1 50 > "${BATS_TEST_TMPDIR}/logs/app-1_web.log"
+	given_pods "app-1 web"
+	export FAKE_LOGS_DIR="${BATS_TEST_TMPDIR}/logs" FAKE_LINE_DELAY=0.1 KUBETAIL_WATCH=true
+	run "${HELPERS}/run-isolated" 10 bash -c '"$1" app | head -4' _ "${KUBETAIL}"
+	[ "$status" -eq 0 ]
+	[ "${lines[3]}" = "[app-1] 2" ] || [ "${lines[3]}" = "2" ]
+	wait_until '[ -z "$(followers)" ]'
+	[ -z "$(pgrep -f "${FAKE_LOGS_DIR}" || true)" ]
+}

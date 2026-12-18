@@ -142,7 +142,7 @@ errors() {
 @test "waits for a matching pod when none matches at the start" {
 	given_pods "other web"
 	start_kubetail app
-	wait_until 'grep -q "Waiting for pods matching app" "${BATS_TEST_TMPDIR}/output"'
+	wait_until 'grep -q "Waiting for pods matching app" "${KUBETAIL_ERRORS}"'
 	wait_for_polls 2
 	[ -z "$(followers)" ]
 	given_pods "other web" "app-1 web"
@@ -330,7 +330,7 @@ errors() {
 @test "waits for pods with the label when none has it at the start" {
 	given_pods "app-1 web"
 	start_kubetail -l app=x
-	wait_until 'grep -q "Waiting for pods matching app=x" "${BATS_TEST_TMPDIR}/output"'
+	wait_until 'grep -q "Waiting for pods matching app=x" "${KUBETAIL_ERRORS}"'
 }
 
 @test "stops watching when its whole process group is stopped at once with -b false" {
@@ -354,4 +354,20 @@ errors() {
 	KUBETAIL_WATCH=true KUBETAIL_TIMEOUT=5 run_kubetail app
 	[ "$status" -eq 1 ]
 	[ -z "$(kubectl_logs_calls)" ]
+}
+
+@test "watches by default" {
+	unset KUBETAIL_WATCH
+	given_pods "app-1 web"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	given_pods "app-1 web" "app-2 web"
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+}
+
+@test "prints that it waits for pods on stderr" {
+	given_pods "other web"
+	start_kubetail app
+	wait_until 'grep -q "Waiting for pods matching app" "${KUBETAIL_ERRORS}"'
+	! grep -q "Waiting" "${BATS_TEST_TMPDIR}/output"
 }

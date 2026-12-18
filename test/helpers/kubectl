@@ -14,6 +14,7 @@
 #   FAKE_SELECTOR_PODS      Space separated pod names returned when --selector is used
 #   FAKE_SELECTOR_FILE      File that holds FAKE_SELECTOR_PODS instead, so that it can change during
 #                           a test
+#   FAKE_LINE_DELAY         Seconds that "logs" waits before each line it prints
 #   FAKE_GET_PODS_FAILS     When this file exists, "get pods" fails like kubectl does when the
 #                           cluster can't be reached
 #   FAKE_CONFIG_NAMESPACE   Namespace returned by "config view --minify"
@@ -165,6 +166,7 @@ case "$1 $2" in
 		lines="log from ${pod}/${container}"
 	fi
 	while IFS= read -r line; do
+		[ -z "${FAKE_LINE_DELAY}" ] || sleep "${FAKE_LINE_DELAY}"
 		if [ "$timestamps" = true ]; then
 			printf '2024-01-01T00:00:00.000000000Z %s\n' "$line"
 		else

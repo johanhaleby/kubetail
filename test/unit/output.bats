@@ -398,3 +398,12 @@ e() { reset_color; }
 		done
 	done
 }
+
+@test "-b false hands bash only variables that kubetail sets" {
+	local listed name
+	listed=$(sed -n 's/^streams_variables="\(.*\)"$/\1/p' "${KUBETAIL}")
+	[ -n "${listed}" ]
+	for name in ${listed}; do
+		grep -qE "(^|[[:space:](])${name}(\+?=|\[)" "${KUBETAIL}" || { echo "kubetail never sets ${name}" >&2; return 1; }
+	done
+}

@@ -93,7 +93,7 @@ print_usage() {
 	[ -z "${default_since}" ] || since_default="Defaults to ${default_since}."
 	local tail_default="Defaults to 10 when --since isn't given either."
 	[ -z "${default_tail}" ] || tail_default="Defaults to ${default_tail}."
-	local usage="${PROGNAME} <search term> [-h] [-c] [-n] [-t] [-l] [-f] [-d] [-P] [-p] [-s] [-b] [-e] [-j] [-k] [-z] [-v] [-r] [-i] -- tail multiple Kubernetes pod logs at the same time
+	local usage="${PROGNAME} <search term> [-h] [-c] [-n] [-t] [-l] [-f] [-d] [-P] [-p] [-s] [-b] [-e] [-j] [-k] [-z] [-v] [-r] [-i] [-w] -- tail multiple Kubernetes pod logs at the same time
 
 where:
     -h, --help              Show this help text.
@@ -633,9 +633,9 @@ if [ ${#pods_found[@]} -eq 0 ]; then
 	fi
 	# Watching waits for the pods, for example when kubetail is started together with them
 	if [ ${#selector[@]} -gt 0 ]; then
-		echo "Waiting for pods matching ${selector[1]}"
+		echo "Waiting for pods matching ${selector[1]}" >&2
 	else
-		echo "Waiting for pods matching ${pod}"
+		echo "Waiting for pods matching ${pod}" >&2
 	fi
 	while [ ${#pods_found[@]} -eq 0 ]; do
 		sleep "${watch_interval}"
@@ -663,6 +663,13 @@ function print_line {
 	printf '%s\n' "$1" | tail -n +1
 }
 
+# Stops kubetail when its output has been closed, for example by "kubetail app | head", since
+# kubectl would otherwise keep following, and kubetail keep watching, with no one to read the lines
+function output_closed {
+	kill -TERM "${kubetail_pid}" 2>/dev/null
+	exit 1
+}
+
 # Prints each line read from stdin with the prefix $1, in the color $2 when the color mode asks for it
 function colorize {
 	local prefix_line="$1" color_start="$2"
@@ -671,27 +678,27 @@ function colorize {
 		while read -r; do
 			if echo "$REPLY" | grep -qE '\b(INFO|info)\b'; then
 				# INFO: plain white (default terminal color) for log content
-				print_line "${prefix_line}$REPLY"
+				print_line "${prefix_line}$REPLY" || output_closed
 			elif echo "$REPLY" | grep -qE '\b(WARN|warn|WARNING|warning)\b'; then
 				# WARN: dark yellow for log content
-				print_line "${prefix_line}$(tput setaf 3)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 3)$REPLY$(tput sgr0)" || output_closed
 			elif echo "$REPLY" | grep -qE '\b(ERROR|error|ERR|err)\b'; then
 				# ERROR: dark red for log content
-				print_line "${prefix_line}$(tput setaf 1)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 1)$REPLY$(tput sgr0)" || output_closed
 			elif echo "$REPLY" | grep -qE '\b(SUCCESS|success)\b'; then
 				# SUCCESS: dark green for log content
-				print_line "${prefix_line}$(tput setaf 2)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 2)$REPLY$(tput sgr0)" || output_closed
 			else
-				print_line "${prefix_line}$REPLY"
+				print_line "${prefix_line}$REPLY" || output_closed
 			fi
 		done
 	elif [ "${colored_output}" == "false" ] || [ "${colored_output}" == "pod" ]; then
 		while read -r; do
-			print_line "${prefix_line}$REPLY"
+			print_line "${prefix_line}$REPLY" || output_closed
 		done
 	else
 		while read -r; do
-			print_line "${prefix_line}${color_start}$REPLY${color_end}"
+			print_line "${prefix_line}${color_start}$REPLY${color_end}" || output_closed
 		done
 	fi
 }
@@ -824,7 +831,7 @@ command_to_run="( trap '' INT; run_streams ) & wait \$!"
 kubetail_pid=$$
 
 # What run_streams uses, which bash under script gets with -b false
-streams_functions="print_line colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
+streams_functions="print_line output_closed colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
 streams_variables="kubetail_pid KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end prefix show_color_index skip_colors selector pod grep_matcher containers pods pods_template watch watch_interval color_index stream_display_names stream_pods stream_containers stream_prefixes stream_colors"
 
 if [ "${line_buffered}" == "false" ]; then
