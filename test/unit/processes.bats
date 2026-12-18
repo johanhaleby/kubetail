@@ -11,8 +11,14 @@ setup() {
 }
 
 teardown() {
+	# kubetail runs in its own process group, so a test that fails before kubetail has stopped
+	# leaves nothing behind once that group is stopped
+	[ -z "${KUBETAIL_PID}" ] || kill -TERM -- "-${KUBETAIL_PID}" 2>/dev/null || true
 	pkill -f "sleep ${FAKE_FOLLOW_SECONDS}" || true
-	[ -z "${RUNNER_PID}" ] || kill "${RUNNER_PID}" 2>/dev/null || true
+	if [ -n "${RUNNER_PID}" ]; then
+		kill "${RUNNER_PID}" 2>/dev/null || true
+		wait "${RUNNER_PID}" 2>/dev/null || true
+	fi
 }
 
 followers() {
