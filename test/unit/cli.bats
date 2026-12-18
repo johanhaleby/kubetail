@@ -10,6 +10,13 @@ load ../helpers/common
 	assert_output_contains "examples:"
 }
 
+@test "prints usage when called without arguments and kubectl is not installed" {
+	KUBECTL_BIN=no-such-kubectl run_kubetail
+	[ "$status" -eq 1 ]
+	assert_output_contains "examples:"
+	refute_output_contains "kubectl is not installed"
+}
+
 @test "-h prints usage and succeeds" {
 	run_kubetail -h
 	assert_success
@@ -154,6 +161,41 @@ isolated_path() {
 	run "${HELPERS}/run-isolated" 10 /usr/bin/env PATH="$dir" "${KUBETAIL}" my-pod -d
 	assert_finished
 	assert_output_contains "Will tail 1 logs..."
+}
+
+@test "fails when KUBECTL_BIN is a file that is not executable" {
+	local file="${BATS_TEST_TMPDIR}/not-executable"
+	touch "$file"
+	KUBECTL_BIN="$file" run_kubetail my-pod
+	[ "$status" -eq 1 ]
+	assert_output_contains "kubectl is not installed"
+}
+
+@test "skips a kubectl on the PATH that is not executable" {
+	unset KUBECTL_BIN
+	given_pods "my-pod app"
+	local dir
+	dir=$(isolated_path kubectl.exe)
+	touch "$dir/kubectl"
+	run "${HELPERS}/run-isolated" 10 /usr/bin/env PATH="$dir" "${KUBETAIL}" my-pod -d
+	assert_finished
+	assert_output_contains "Will tail 1 logs..."
+}
+
+@test "fails when the only kubectl on the PATH is not executable" {
+	unset KUBECTL_BIN
+	local dir
+	dir=$(isolated_path)
+	touch "$dir/kubectl"
+	run "${HELPERS}/run-isolated" 10 /usr/bin/env PATH="$dir" "${KUBETAIL}" my-pod
+	[ "$status" -eq 1 ]
+	assert_output_contains "kubectl is not installed"
+}
+
+@test "--help says where the default namespace comes from when kubectl is not installed" {
+	KUBECTL_BIN=no-such-kubectl run_kubetail --help
+	assert_success
+	assert_output_contains "Defaults to the namespace of the kubectl context."
 }
 
 @test "uses the kubectl given in KUBECTL_BIN" {

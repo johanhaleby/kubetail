@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-if [ -z "${KUBECTL_BIN}" ]; then
-	if hash kubectl 2>/dev/null; then
-		KUBECTL_BIN='kubectl'
-	elif hash kubectl.exe 2>/dev/null; then
-		KUBECTL_BIN='kubectl.exe'
-	elif hash microk8s 2>/dev/null; then
-		KUBECTL_BIN='microk8s.kubectl'
-	fi
-fi
+# Succeeds if command $1 can be run. "command -v" works when hashing is turned off with "set +h",
+# but for a name it also prints a file on the PATH that isn't executable when it finds no other,
+# so a file it prints must also be executable.
+can_run() {
+	local found
+	found=$(command -v "$1" 2>/dev/null) || return 1
+	[[ "${found}" != */* ]] || [[ -f "${found}" && -x "${found}" ]]
+}
 
-if ! hash "${KUBECTL_BIN}" 2>/dev/null; then
-	echo >&2 "kubectl is not installed"
-	exit 1
-fi
+# Sets KUBECTL_BIN to the first kubectl that is installed, unless it's already set, and succeeds
+# if KUBECTL_BIN can be run
+find_kubectl() {
+	if [ -z "${KUBECTL_BIN}" ]; then
+		if can_run kubectl; then
+			KUBECTL_BIN='kubectl'
+		elif can_run kubectl.exe; then
+			KUBECTL_BIN='kubectl.exe'
+		elif can_run microk8s; then
+			KUBECTL_BIN='microk8s.kubectl'
+		fi
+	fi
+	[ -n "${KUBECTL_BIN}" ] && can_run "${KUBECTL_BIN}"
+}
 
 readonly PROGNAME=$(basename $0)
 
@@ -30,7 +39,6 @@ fi
 
 default_previous="${KUBETAIL_PREVIOUS:-false}"
 default_since="${KUBETAIL_SINCE:-10s}"
-default_namespace=$(calculate_default_namespace)
 default_follow="${KUBETAIL_FOLLOW:-true}"
 default_prefix="${KUBETAIL_PREFIX:-true}"
 default_line_buffered="${KUBETAIL_LINE_BUFFERED:-}"
@@ -41,7 +49,6 @@ default_skip_colors="${KUBETAIL_SKIP_COLORS:-7,8}"
 default_tail="${KUBETAIL_TAIL:--1}"
 default_show_color_index="${KUBETAIL_SHOW_COLOR_INDEX:-false}"
 
-namespace="${default_namespace}"
 follow="${default_follow}"
 prefix="${default_prefix}"
 line_buffered="${default_line_buffered}"
@@ -64,9 +71,15 @@ since="${default_since}"
 version="1.6.23-SNAPSHOT"
 dryrun=false
 cluster=""
-namespace_arg="-n ${default_namespace}"
+namespace_arg=""
 
-usage="${PROGNAME} <search term> [-h] [-c] [-n] [-t] [-l] [-f] [-d] [-P] [-p] [-s] [-b] [-e] [-j] [-k] [-z] [-v] [-r] [-i] -- tail multiple Kubernetes pod logs at the same time
+# The default namespace is only shown when kubectl is installed, so that --help works without it
+print_usage() {
+	local namespace_default='the namespace of the kubectl context'
+	if find_kubectl; then
+		namespace_default="\"$(calculate_default_namespace)\""
+	fi
+	local usage="${PROGNAME} <search term> [-h] [-c] [-n] [-t] [-l] [-f] [-d] [-P] [-p] [-s] [-b] [-e] [-j] [-k] [-z] [-v] [-r] [-i] -- tail multiple Kubernetes pod logs at the same time
 
 where:
     -h, --help              Show this help text.
@@ -74,7 +87,7 @@ where:
                             Defaults to all containers in the pod. Can be used multiple times.
     -t, --context           The k8s context. ex. int1-context. Relies on ~/.kube/config for the contexts.
     -l, --selector          Label selector. If used the pod name is ignored.
-    -n, --namespace         The Kubernetes namespace where the pods are located. Defaults to \"${default_namespace}\".
+    -n, --namespace         The Kubernetes namespace where the pods are located. Defaults to ${namespace_default}.
     -f, --follow            Specify if the logs should be streamed. (true|false) Defaults to ${default_follow}.
     -d, --dry-run           Print the names of the matched pods and containers, then exit.
     -P, --prefix            Specify if add the pod name prefix before each line. (true|false) Defaults to ${default_prefix}.
@@ -110,13 +123,15 @@ examples:
     ${PROGNAME} -l service=my-service
     ${PROGNAME} --selector service=my-service --since 10m
     ${PROGNAME} --tail 1"
+	echo "$usage"
+}
 
 if [ "$#" -ne 0 ]; then
 	while [ "$#" -gt 0 ]
 	do
 		case "$1" in
 		-h|--help)
-			echo "$usage"
+			print_usage
 			exit 0
 			;;
 		-v|--version)
@@ -244,8 +259,17 @@ if [ "$#" -ne 0 ]; then
 		shift
 	done
 else
-	echo "$usage"
+	print_usage
 	exit 1
+fi
+
+if ! find_kubectl; then
+	echo >&2 "kubectl is not installed"
+	exit 1
+fi
+
+if [ -z "${namespace_arg}" ]; then
+	namespace_arg="-n $(calculate_default_namespace)"
 fi
 
 # Validate colored_output option
