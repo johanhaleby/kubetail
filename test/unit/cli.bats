@@ -107,6 +107,30 @@ load ../helpers/common
 	assert_line "app-1"
 }
 
+@test "every true|false option given on its own is followed by the search term" {
+	given_pods "app-1 web" "other-1 web"
+	for option in -P -b --timestamps; do
+		KUBETAIL_COLORED_OUTPUT=false run_kubetail "$option" app -d
+		assert_finished
+		assert_line "Will tail 1 logs..."
+		assert_line "app-1"
+	done
+}
+
+@test "-e followed by a word other than regex or substring leaves it as the search term" {
+	given_pods "app-1 web" "other-1 web"
+	KUBETAIL_COLORED_OUTPUT=false run_kubetail -e app -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "app-1"
+}
+
+@test "-b followed by a word other than true or false is an error" {
+	run_kubetail my-pod -b yes
+	[ "$status" -eq 1 ]
+	assert_output_contains "Unexpected argument 'yes'"
+}
+
 @test "rejects a second search term" {
 	given_pods "app-1 web" "other-1 web"
 	run_kubetail app other -d
