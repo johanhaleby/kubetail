@@ -108,3 +108,27 @@ kubetail_without_ps() {
 	kill -INT -- "-${KUBETAIL_PID}"
 	wait_until '[ -z "$(followers)" ]'
 }
+
+@test "exits once every stream has ended, when it follows without watching" {
+	given_pods "app-1 web" "app-2 web"
+	FAKE_FOLLOW_PODS="none" KUBETAIL_TIMEOUT=5 run_kubetail app
+	assert_finished
+	assert_output_contains "[app-1] log from app-1/web"
+	assert_output_contains "[app-2] log from app-2/web"
+}
+
+@test "exits once every stream has ended with -b false, when it follows without watching" {
+	given_pods "app-1 web" "app-2 web"
+	FAKE_FOLLOW_PODS="none" KUBETAIL_TIMEOUT=5 run_kubetail app -b false
+	assert_finished
+	assert_output_contains "log from app-1/web"
+	assert_output_contains "log from app-2/web"
+}
+
+@test "writes each line as it arrives, also when its output is a file" {
+	given_pods "app-1 web"
+	start_kubetail app
+	wait_until 'grep -qF "log from app-1/web" "${BATS_TEST_TMPDIR}/output"'
+	kill -TERM "${KUBETAIL_PID}"
+	wait_until '[ -z "$(followers)" ]'
+}

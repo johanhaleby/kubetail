@@ -811,19 +811,14 @@ then
 	exit 0
 fi
 
-# Aggregate all logs and print to stdout
-# Note that tail +1f doesn't work on some Linux distributions so we use this slightly longer alternative
-# Note that if --follow=false, then the tail command should also not be followed. While watching, the
-# pipe that tail reads stays open until kubetail stops.
-tail_follow_command="-f"
-if [[ ${follow} == false ]];
-then
-	tail_follow_command=""
-fi
-
+# Aggregate all logs and print to stdout. Each stream writes its lines itself, through print_line, so
+# kubetail stops once every stream has stopped, unless it watches for new pods. The streams used to
+# be read by "tail -f", which never stopped, and which held back its output when it went to a file.
 # The shell that runs the streams ignores SIGINT, like the streams in its background, so that
-# Ctrl+C doesn't stop it before kubetail has found the streams to stop them
-command_to_run="tail ${tail_follow_command} -n +1 <( trap '' INT; run_streams )"
+# Ctrl+C doesn't stop it before kubetail has found the streams to stop them. It runs in the
+# background, since bash would only run the EXIT trap on Ctrl+C after a command in the foreground
+# that ignores SIGINT has stopped, and "wait" returns at once on Ctrl+C.
+command_to_run="( trap '' INT; run_streams ) & wait \$!"
 
 kubetail_pid=$$
 

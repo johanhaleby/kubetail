@@ -24,7 +24,8 @@ logs_call() {
 }
 
 @test "follows the logs by default and keeps running" {
-	KUBETAIL_TIMEOUT=2 run_kubetail my-pod
+	# kubectl keeps following, so kubetail does too
+	FAKE_FOLLOW_SECONDS=5 KUBETAIL_TIMEOUT=2 run_kubetail my-pod
 	# 124 means kubetail was still running when the timeout expired
 	[ "$status" -eq 124 ]
 	[[ "$(kubectl_logs_calls)" == *" -f=true "* ]]
