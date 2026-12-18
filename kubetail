@@ -401,17 +401,38 @@ fi
 # and init containers, for each container that has a status its
 # "name|containerID|startedAt when running|reason when waiting|reason when terminated", and the
 # names of its ephemeral containers, such as those of kubectl debug.
-# The template is kept in a variable because bash 3.2 brace-expands the commas of a template inside
-# "$(...)" (#169).
+# The template is kept in a variable, and not written inside "$(...)", where bash 3.2 brace-expands
+# a template that has commas (#169).
 container_status_template='{.name}{"|"}{.containerID}{"|"}{.state.running.startedAt}{"|"}{.state.waiting.reason}{"|"}{.state.terminated.reason}{" "}'
 pods_template='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{range .spec.containers[*]}{.name}{" "}{end}{range .spec.initContainers[*]}{.name}{" "}{end}{"\t"}{range .status.containerStatuses[*]}'"${container_status_template}"'{end}{range .status.initContainerStatuses[*]}'"${container_status_template}"'{end}{range .status.ephemeralContainerStatuses[*]}'"${container_status_template}"'{end}{"\t"}{range .spec.ephemeralContainers[*]}{.name}{" "}{end}{"\n"}{end}'
 
-# Prints the pods that can be tailed, in the format of pods_template. Pods that are running, or
-# pending with an init container running, can be tailed. Pods that have failed, such as evicted
-# pods, or have succeeded, are left out (#131).
+# Prints the pods that can be tailed, in the format of pods_template, with only the containers that
+# have started, which are the ones that have a container ID. A pod is left out when none of its
+# containers has started. So a pending pod is tailed while its init container runs (#115), but not
+# while it can't be scheduled or its image can't be pulled. Pods that have failed, such as evicted
+# pods, or have succeeded, are left out (#131), by the server, and pods in phase Unknown here.
 function list_pods {
-	${KUBECTL_BIN} get pods ${context:+--context=${context}} "${selector[@]}" ${namespace_arg} ${cluster} --output=jsonpath="${pods_template}" |
-		awk -F '\t' '$2 == "Running" || $2 == "Pending"'
+	${KUBECTL_BIN} get pods ${context:+--context=${context}} "${selector[@]}" ${namespace_arg} ${cluster} \
+		--field-selector=status.phase!=Failed,status.phase!=Succeeded --output=jsonpath="${pods_template}" |
+		awk -F '\t' -v OFS='\t' '
+			function started_only(names,   n, i, list, kept) {
+				n = split(names, list, " ")
+				kept = ""
+				for (i = 1; i <= n; i++) if (list[i] in started) kept = kept list[i] " "
+				return kept
+			}
+			$2 != "Running" && $2 != "Pending" { next }
+			{
+				split("", started)
+				n = split($4, statuses, " ")
+				for (i = 1; i <= n; i++) {
+					split(statuses[i], status, "|")
+					if (status[2] != "") started[status[1]] = 1
+				}
+				$3 = started_only($3)
+				$5 = started_only($5)
+				if ($3 != "" || $5 != "") print
+			}'
 }
 
 # Prints the containers and init containers of pod $1, one per line, from $pods. With -c, only the

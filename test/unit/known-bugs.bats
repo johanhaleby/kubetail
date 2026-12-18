@@ -69,7 +69,7 @@ setup() {
 @test "--cluster is used when looking up the containers of the pods (#162)" {
 	given_pods "my-pod web"
 	run_kubetail my-pod -r my-cluster -d
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n default --cluster my-cluster --output=jsonpath={range"
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n default --cluster my-cluster --field-selector=status.phase!=Failed,status.phase!=Succeeded --output=jsonpath={range"
 	[ "$(grep -c 'get pods' "${FAKE_KUBECTL_LOG}")" -eq 1 ]
 }
 

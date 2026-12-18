@@ -123,6 +123,10 @@ case "$1 $2" in
 			if has_arg --selector "$@" && [[ " ${FAKE_SELECTOR_PODS} " != *" ${name} "* ]]; then
 				continue
 			fi
+			if has_arg '--field-selector=status.phase!=Failed,status.phase!=Succeeded' "$@" &&
+				[[ " ${tokens} " == *" phase=Failed "* || " ${tokens} " == *" phase=Succeeded "* ]]; then
+				continue
+			fi
 			print_pod "$name" ${tokens}
 		done < "${FAKE_PODS_FILE}"
 	elif [[ "$*" == *"{range .items[*].metadata.name}"* ]]; then

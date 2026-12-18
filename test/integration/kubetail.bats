@@ -19,6 +19,13 @@ setup_file() {
 		[ -n "$(kubectl get pod slow-init --namespace "${NAMESPACE}" --output=jsonpath='{.status.initContainerStatuses[0].state.running.startedAt}')" ] && break
 		sleep 2
 	done
+	# An ephemeral container, as kubectl debug adds them
+	kubectl debug multi-container --namespace "${NAMESPACE}" --image=busybox:1.36 --container=debugger -- \
+		sh -c 'i=0; while true; do echo "debugger line $i"; i=$((i+1)); sleep 1; done'
+	for i in $(seq 1 60); do
+		[ -n "$(kubectl get pod multi-container --namespace "${NAMESPACE}" --output=jsonpath='{.status.ephemeralContainerStatuses[0].state.running.startedAt}')" ] && break
+		sleep 2
+	done
 	# Make sure that every container has written a few lines
 	sleep 3
 }
@@ -89,9 +96,25 @@ pods_template() {
 	[[ "$multi" == "multi-container${tab}Running${tab}web sidecar init-step ${tab}"* ]]
 	[[ "$multi" =~ web\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
 	[[ "$multi" =~ init-step\|[a-z0-9.-]+://[0-9a-f]+\|\|\|Completed ]]
+	[[ "$multi" =~ debugger\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
+	[[ "$multi" == *"${tab}debugger " ]]
 	[[ "$pending" == "slow-init${tab}Pending${tab}app wait-step ${tab}"* ]]
 	[[ "$pending" =~ app\|\|\|PodInitializing\| ]]
 	[[ "$pending" =~ wait-step\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
+}
+
+@test "-c tails an ephemeral container" {
+	run_kubetail multi-container -c debugger -f false --since 1h
+	assert_finished
+	assert_output_contains "[multi-container] debugger line 0"
+}
+
+@test "tails only the started containers of a pending pod" {
+	run_kubetail slow-init -f false --since 1h
+	assert_finished
+	assert_output_contains "Will tail 1 logs..."
+	assert_output_contains "[slow-init] wait-step line 0"
+	refute_output_contains "Error"
 }
 
 @test "tails the running init container of a pending pod (#115)" {
