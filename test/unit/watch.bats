@@ -476,6 +476,7 @@ descendant_states() {
 	given_pods "app-1 web:id-1"
 	start_kubetail app
 	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	wait_for_polls 2
 	given_pods "app-1 web:id-2"
 	# kubectl stops following when the old instance stops
 	pkill -f "sleep ${FAKE_FOLLOW_SECONDS}"
@@ -524,8 +525,8 @@ descendant_states() {
 	given_pods "app-1 web"
 	local before
 	before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-	# The first stream ends at once, the container keeps running
-	FAKE_FOLLOW_PODS="nothing" start_kubetail app
+	# The first stream ends after a second, the container keeps running
+	FAKE_FOLLOW_SECONDS=1 start_kubetail app
 	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 2 ]'
 	local resumed
 	resumed=$(kubectl_logs_calls | tail -1)
@@ -597,9 +598,21 @@ descendant_states() {
 
 @test "a resume that fails at once keeps the time to resume from" {
 	given_pods "app-1 web"
-	FAKE_FOLLOW_PODS="nothing" KUBETAIL_WATCH_INTERVAL=0.5 start_kubetail app
-	# Resumes at about 2 and 6 seconds, since each one ends at once
+	export FAKE_FAIL_PODS_FILE="${BATS_TEST_TMPDIR}/fail-pods"
+	# The first stream runs for a second, then every resume fails at once
+	FAKE_FOLLOW_SECONDS=1 start_kubetail app
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 1 ]'
+	echo app-1 > "${FAKE_FAIL_PODS_FILE}"
+	# The stream stopped early, so the resumes come at about 3 and 7 seconds
 	sleep 8
 	[ "$(kubectl_logs_calls | grep -c -- --since-time=)" -ge 2 ]
 	[ "$(kubectl_logs_calls | grep -o -- '--since-time=[^ ]*' | sort -u | wc -l | tr -d ' ')" -eq 1 ]
+}
+
+@test "starts a stream that no poll saw running again with the history it first had" {
+	given_pods "app-1 web"
+	FAKE_FOLLOW_PODS="nothing" start_kubetail app
+	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 2 ]'
+	[ "$(kubectl_logs_calls | sort -u | wc -l | tr -d ' ')" -eq 1 ]
+	[[ "$(kubectl_logs_calls | head -1)" == *"--tail=10"* ]]
 }

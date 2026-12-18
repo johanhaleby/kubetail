@@ -590,8 +590,8 @@ function add_stream {
 	else
 		stream_display_names+=("${color_index_prefix}${color_start}${display_name}${color_end}")
 	fi
-	local status statuses
-	statuses=$(container_statuses)
+	# The caller sets statuses with container_statuses, once for all of its streams
+	local status
 	container_status "${pod}" "${container}"
 	stream_ids+=("${status%% *}")
 	stream_pods+=("${pod}")
@@ -729,6 +729,7 @@ if [ ${#pods_found[@]} -eq 0 ]; then
 	initial_history="all"
 fi
 
+statuses=$(container_statuses)
 for pod_found in ${pods_found[@]}; do
 	pod_containers=($(containers_of "${pod_found}"))
 	for container in ${pod_containers[@]}; do
@@ -898,8 +899,13 @@ function begin_stream {
 	stream_pids[$i]=$!
 	stream_started_at[$i]="${poll_time}"
 	# A resumed stream keeps the last time it was seen running, so that lines are not lost when it
-	# fails again at once. check_streams moves it on once it runs.
-	[ "$3" == "resumed" ] || stream_alive_at[$i]="${poll_time_utc}"
+	# fails again at once. check_streams moves it on once it runs. Until a poll has seen the stream
+	# running, a retry asks for the same history again.
+	if [ "$3" != "resumed" ]; then
+		stream_alive_at[$i]="${poll_time_utc}"
+		stream_histories[$i]="${history}"
+		stream_ran[$i]=false
+	fi
 	stream_dead_polls[$i]=0
 }
 
@@ -924,8 +930,8 @@ function set_poll_time {
 
 # Notes for each stream whether it is still running. A stream that has stopped early, which is
 # within 5 seconds plus one interval of starting, for any reason, waits before it is started again:
-# 2 seconds, then 4, 8 and so on, at most a minute. Forgets the streams that have stopped of the pods that are gone, so that a pod that
-# comes back with the same name is tailed again.
+# 2 seconds, then 4, 8 and so on, at most a minute. Forgets the streams that have stopped of the
+# pods that are gone, so that a pod that comes back with the same name is tailed again.
 function check_streams {
 	local i delay early whole
 	# Seconds, as a whole number, since the interval can be a fraction such as .5, or 08, which
@@ -936,6 +942,10 @@ function check_streams {
 		if kill -0 "${stream_pids[$i]}" 2>/dev/null; then
 			stream_dead_polls[$i]=0
 			stream_alive_at[$i]="${poll_time_utc}"
+			# The container can have restarted before the stream started, so the instance that the
+			# stream reads is the one that runs now
+			[ "${stream_ran[$i]}" == "true" ] || stream_adopt[$i]=true
+			stream_ran[$i]=true
 			continue
 		fi
 		if [ "${stream_dead_polls[$i]}" -eq 0 ]; then
@@ -955,7 +965,7 @@ function check_streams {
 		if ! printf '%s\n' "${pods}" | cut -f1 | grep -qxF -- "${stream_pods[$i]}"; then
 			unset "stream_display_names[$i]" "stream_pods[$i]" "stream_containers[$i]" "stream_prefixes[$i]" "stream_colors[$i]" \
 				"stream_ids[$i]" "stream_pids[$i]" "stream_started_at[$i]" "stream_alive_at[$i]" "stream_dead_polls[$i]" \
-				"stream_failures[$i]" "stream_retry_at[$i]"
+				"stream_failures[$i]" "stream_retry_at[$i]" "stream_histories[$i]" "stream_ran[$i]" "stream_adopt[$i]"
 		fi
 	done
 }
@@ -972,6 +982,9 @@ function check_streams {
 # computer's clock and the cluster's agree: a clock that is ahead loses lines, one behind repeats
 # them. When the status still shows the old instance as running after its stream stopped, the new
 # instance can be resumed first and then tailed again with its whole log, which repeats its lines.
+# A stream counts as running while its kubectl runs, so when the connection stalls before it drops,
+# the lines of the stall are lost. Knowing which lines arrived would take timestamps on every line.
+# A stream that no poll has seen running yet is started again with the history it first had.
 # When kubectl fails, nothing changes.
 function watch_pods {
 	local listing i pod_found container pod_containers indices id state status statuses index
@@ -993,11 +1006,21 @@ function watch_pods {
 				indices=("${!stream_pods[@]}")
 				i=${indices[${#indices[@]}-1]}
 				begin_stream "${i}" all
+			elif [ "${stream_adopt[$i]}" == "true" ]; then
+				stream_adopt[$i]=false
+				[ "${id}" == "-" ] || stream_ids[$i]="${id}"
 			elif [ "${id}" != "-" ] && [ "${id}" != "${stream_ids[$i]}" ] && [ "${stream_dead_polls[$i]}" -ge 1 ]; then
 				stream_ids[$i]="${id}"
+				# A new instance starts its backoff afresh
+				stream_failures[$i]=0
+				stream_retry_at[$i]=0
 				begin_stream "${i}" all
 			elif [ "${state}" == "running" ] && [ "${stream_dead_polls[$i]}" -ge 2 ] && [ "${poll_time}" -ge "${stream_retry_at[$i]:-0}" ]; then
-				begin_stream "${i}" "${stream_alive_at[$i]}" resumed
+				if [ "${stream_ran[$i]}" == "true" ]; then
+					begin_stream "${i}" "${stream_alive_at[$i]}" resumed
+				else
+					begin_stream "${i}" "${stream_histories[$i]}" retry
+				fi
 			fi
 		done
 	done
