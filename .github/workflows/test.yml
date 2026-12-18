@@ -21,7 +21,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install bats
-        run: npm install --global bats@1.13.0
+        run: |
+          git clone --quiet --depth 1 --branch v1.13.0 https://github.com/bats-core/bats-core.git "$RUNNER_TEMP/bats-core"
+          echo "$RUNNER_TEMP/bats-core/bin" >> "$GITHUB_PATH"
 
       - name: Install shells for the completion tests
         if: runner.os == 'Linux'
@@ -43,7 +45,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install bats
-        run: npm install --global bats@1.13.0
+        run: |
+          git clone --quiet --depth 1 --branch v1.13.0 https://github.com/bats-core/bats-core.git "$RUNNER_TEMP/bats-core"
+          echo "$RUNNER_TEMP/bats-core/bin" >> "$GITHUB_PATH"
 
       - name: Create kind cluster
         uses: helm/kind-action@v1
