@@ -142,7 +142,7 @@ Supply `-h` for help and additional options:
 
 ## Watching
 
-While kubetail follows the logs, it looks for new pods and containers every 2 seconds and tails them too, with their whole log. That covers pods that a deployment rolls out, a scaled-up replica set or a job that starts later. A later stream is announced on stderr as `+ <pod> <container>`, so stdout gets only log lines. When no pod matches at the start, kubetail waits for one:
+While kubetail follows the logs, it looks for new pods and containers every 2 seconds and tails them too, with their whole log. That covers pods that a deployment rolls out, a scaled-up replica set or a job that starts later. A later stream is announced on stderr as `+ <pod> <container>`, so it doesn't mix with the log lines on stdout. When no pod matches at the start, kubetail waits for one, and shows the whole log of the pods that come:
 
 	$ kubetail app2
 	Waiting for pods matching app2

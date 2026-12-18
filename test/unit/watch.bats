@@ -147,8 +147,8 @@ errors() {
 	[ -z "$(followers)" ]
 	given_pods "other web" "app-1 web"
 	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
-	# It is the first round, so the pod gets the default history
-	[ "$(kubectl_logs_calls)" = "logs app-1 web -f=true --previous=false --tail=10 -n default" ]
+	# The pod came after kubetail started, so it gets its whole log, as a later stream does
+	[ "$(kubectl_logs_calls)" = "logs app-1 web -f=true --previous=false --tail=-1 -n default" ]
 }
 
 @test "exits with 1 when no pod matches and watching is off" {
@@ -370,4 +370,20 @@ errors() {
 	start_kubetail app
 	wait_until 'grep -q "Waiting for pods matching app" "${KUBETAIL_ERRORS}"'
 	! grep -q "Waiting" "${BATS_TEST_TMPDIR}/output"
+}
+
+@test "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0" {
+	given_pods "app-1 web"
+	local value
+	for value in 0 abc -1 ""; do
+		KUBETAIL_WATCH_INTERVAL="${value}" run_kubetail app -d
+		if [ -z "${value}" ]; then
+			assert_finished
+		else
+			[ "$status" -eq 1 ]
+			assert_output_contains "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0"
+		fi
+	done
+	KUBETAIL_WATCH_INTERVAL=0.5 run_kubetail app -d
+	assert_finished
 }

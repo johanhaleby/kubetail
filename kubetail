@@ -51,8 +51,12 @@ default_skip_colors="${KUBETAIL_SKIP_COLORS:-7,8}"
 default_tail="${KUBETAIL_TAIL:-}"
 default_show_color_index="${KUBETAIL_SHOW_COLOR_INDEX:-false}"
 default_watch="${KUBETAIL_WATCH:-true}"
-# How often watching looks for new pods, in seconds. Not documented, the tests make it shorter.
+# How often watching looks for new pods, in seconds
 watch_interval="${KUBETAIL_WATCH_INTERVAL:-2}"
+if ! [[ "${watch_interval}" =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v interval="${watch_interval}" 'BEGIN { exit !(interval > 0) }'; then
+	echo "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0, not '${watch_interval}'" >&2
+	exit 1
+fi
 
 follow="${default_follow}"
 prefix="${default_prefix}"
@@ -617,9 +621,15 @@ function kill_kubectl_processes {
 # Stops the processes kubetail started whenever it exits, Ctrl+C included, since bash runs the EXIT
 # trap then too. An INT trap wouldn't run when kubetail exits for another reason.
 trap kill_kubectl_processes EXIT
+# On Ctrl+C kubetail stops its processes and then dies of SIGINT itself, so that a shell that runs
+# "kubetail ...; next" doesn't go on to "next". bash 3.2 would exit with 129 otherwise, when Ctrl+C
+# interrupts "wait".
+trap 'trap - EXIT; kill_kubectl_processes; trap - INT; kill -INT $$' INT
 
 # kubectl prints why it failed, such as a context that does not exist
 pods=$(list_pods) || exit 1
+# The history of the first streams: empty for what --since and --tail ask for
+initial_history=""
 pods_found=($(pods_to_tail))
 
 if [ ${#pods_found[@]} -eq 0 ]; then
@@ -642,6 +652,8 @@ if [ ${#pods_found[@]} -eq 0 ]; then
 		pods=$(list_pods)
 		pods_found=($(pods_to_tail))
 	done
+	# The pods came after kubetail started, so all of their log is new, as for later streams
+	initial_history="all"
 fi
 
 for pod_found in ${pods_found[@]}; do
@@ -656,11 +668,14 @@ for pod_found in ${pods_found[@]}; do
 	done
 done
 
-# Prints line $1 through tail, as kubetail always has. A long line then reaches the output in fewer
-# pieces than with echo, so the lines of other streams that write at the same time get inside it less
+# Prints line $1 through sed, as kubetail printed it through tail before. A long line then reaches
+# the output in fewer pieces than with echo, so the lines of other streams that write at the same
+# time get inside it less
 # often (#181). printf, unlike echo, prints a line such as "-n" as it is.
 function print_line {
-	printf '%s\n' "$1" | tail -n +1
+	# sed, unlike BSD tail, fails when the output is closed while SIGPIPE is ignored, which
+	# output_closed needs. Its message about the closed output is left out.
+	printf '%s\n' "$1" | sed -n p 2>/dev/null
 }
 
 # Stops kubetail when its output has been closed, for example by "kubetail app | head", since
@@ -757,7 +772,7 @@ function start_streams {
 	local i
 	stream_pids=()
 	for i in "${!stream_pods[@]}"; do
-		start_stream "${stream_pods[$i]}" "${stream_containers[$i]}" "${stream_prefixes[$i]}" "${stream_colors[$i]}"
+		start_stream "${stream_pods[$i]}" "${stream_containers[$i]}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" "${initial_history}"
 		stream_pids[$i]=$!
 	done
 }
@@ -832,7 +847,7 @@ kubetail_pid=$$
 
 # What run_streams uses, which bash under script gets with -b false
 streams_functions="print_line output_closed colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
-streams_variables="kubetail_pid KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end prefix show_color_index skip_colors selector pod grep_matcher containers pods pods_template watch watch_interval color_index stream_display_names stream_pods stream_containers stream_prefixes stream_colors"
+streams_variables="kubetail_pid initial_history KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end prefix show_color_index skip_colors selector pod grep_matcher containers pods pods_template watch watch_interval color_index stream_display_names stream_pods stream_containers stream_prefixes stream_colors"
 
 if [ "${line_buffered}" == "false" ]; then
 	# script runs the command in a terminal, so that the programs in the streams don't buffer their
