@@ -70,5 +70,6 @@ assert_golden() {
 	unset KUBETAIL_COLORED_OUTPUT
 	run_kubetail app -f false -b false
 	assert_finished
+	assert_output_contains "[app-2] plain line"
 	[[ "$output" != *$'\e['* ]]
 }
