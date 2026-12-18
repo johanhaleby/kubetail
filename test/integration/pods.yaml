@@ -1,0 +1,55 @@
+# Pods used by the integration tests. Each container prints a numbered line
+# every second, so that both old logs and followed logs can be checked.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubetail-it
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: multi-container
+  namespace: kubetail-it
+  labels:
+    app: demo
+spec:
+  terminationGracePeriodSeconds: 0
+  initContainers:
+    - name: init-step
+      image: busybox:1.36
+      command: ["sh", "-c", "echo init step done"]
+  containers:
+    - name: web
+      image: busybox:1.36
+      command: ["sh", "-c", "i=0; while true; do echo \"web line $i\"; i=$((i+1)); sleep 1; done"]
+    - name: sidecar
+      image: busybox:1.36
+      command: ["sh", "-c", "i=0; while true; do echo \"sidecar line $i\"; i=$((i+1)); sleep 1; done"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: single-container
+  namespace: kubetail-it
+  labels:
+    app: demo
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.36
+      command: ["sh", "-c", "i=0; while true; do echo \"main line $i\"; i=$((i+1)); sleep 1; done"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: json-logger
+  namespace: kubetail-it
+  labels:
+    app: json
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: logger
+      image: busybox:1.36
+      command: ["sh", "-c", "i=0; while true; do echo \"{\\\"level\\\":\\\"info\\\",\\\"message\\\":\\\"json line $i\\\"}\"; echo \"plain line $i\"; i=$((i+1)); sleep 1; done"]

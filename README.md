@@ -173,6 +173,21 @@ kubetail can take default option values from environment variables matching the 
     KUBETAIL_TAIL
     KUBETAIL_SHOW_COLOR_INDEX
 
+## Development
+
+The tests use [bats](https://github.com/bats-core/bats-core) and run on GitHub Actions for every pull request.
+
+The unit tests in `test/unit` use a fake `kubectl` (`test/helpers/kubectl`) and need no cluster. Run them with:
+
+    $ bats test/unit
+
+The integration tests in `test/integration` run kubetail against the cluster of the current kubectl context, for example one made with [kind](https://kind.sigs.k8s.io/). They create and delete the `kubetail-it` namespace:
+
+    $ kind create cluster
+    $ KUBETAIL_INTEGRATION=1 bats test/integration
+
+Known bugs have a skipped test in `test/unit/known-bugs.bats` that links to the issue. Remove the `skip` line when fixing the bug.
+
 ## More
 
 Pull requests are very welcome!

@@ -1,0 +1,70 @@
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bats
+        run: npm install --global bats@1.13.0
+
+      - name: Install shells for the completion tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes zsh fish
+
+      - name: Show tool versions
+        run: |
+          bash --version | head -1
+          jq --version
+          bats --version
+
+      - name: Run unit tests
+        run: bats --print-output-on-failure --timing test/unit
+
+  integration:
+    name: Integration tests (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bats
+        run: npm install --global bats@1.13.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: kubetail
+
+      - name: Run integration tests
+        env:
+          KUBETAIL_INTEGRATION: "1"
+        run: bats --print-output-on-failure --timing test/integration
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # SC2068 (unquoted array expansions) is excluded for kubetail until the
+      # script quotes its arrays; pod and container names never contain spaces.
+      - name: Check kubetail for errors
+        run: shellcheck --severity=error --exclude=SC2068 kubetail
+
+      - name: Check completion and test scripts for errors
+        run: shellcheck --severity=error completion/kubetail.bash test/helpers/kubectl test/helpers/common.bash

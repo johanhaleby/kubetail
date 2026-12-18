@@ -1,0 +1,293 @@
+#!/usr/bin/env bats
+# Selecting pods and containers, and the kubectl arguments used to find them.
+# These tests use --dry-run, which prints the matched pods and containers.
+
+load ../helpers/common
+
+setup() {
+	common_setup
+	# Plain pod names in the dry run preview
+	export KUBETAIL_COLORED_OUTPUT=false
+}
+
+@test "matches pods by substring" {
+	given_pods "app1-v1-aaa web" "app1-v1-bbb web" "app2-v3-ccc web" "my-demo-ddd web"
+	run_kubetail app1 -d
+	assert_finished
+	assert_line "Will tail 2 logs..."
+	assert_line "app1-v1-aaa"
+	assert_line "app1-v1-bbb"
+	refute_line "app2-v3-ccc"
+	refute_line "my-demo-ddd"
+}
+
+@test "substring matching does not treat the search term as a regex" {
+	given_pods "app.1-a web" "appx1-b web"
+	run_kubetail app.1 -d
+	assert_finished
+	assert_line "Will tail 2 logs..."
+	# grep without -E still treats "." as any character, so both match
+	assert_line "app.1-a"
+	assert_line "appx1-b"
+	refute_output_contains "Using regex"
+}
+
+@test "only queries pods that are running" {
+	given_pods "my-pod web"
+	run_kubetail my-pod -d
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "--field-selector=status.phase=Running"
+}
+
+@test "reports when no pod matches" {
+	given_pods "app1 web"
+	run_kubetail nothing-matches
+	[ "$status" -eq 1 ]
+	assert_output_contains "No pod exists that matches nothing-matches"
+}
+
+@test "reports when there are no pods at all" {
+	run_kubetail my-pod
+	[ "$status" -eq 1 ]
+	assert_output_contains "No pod exists that matches my-pod"
+}
+
+@test "matches all running pods when the search term is empty" {
+	given_pods "app1 web" "app2 web" "app3 web"
+	run_kubetail "" -d
+	assert_finished
+	assert_line "Will tail 3 logs..."
+}
+
+@test "comma separated search terms match each term" {
+	given_pods "app1-aaa web" "app2-bbb web" "app3-ccc web"
+	run_kubetail app1,app2 -d
+	assert_finished
+	assert_line "Using regex '.*app1.*|.*app2.*' to match pods"
+	assert_line "Will tail 2 logs..."
+	assert_line "app1-aaa"
+	assert_line "app2-bbb"
+	refute_line "app3-ccc"
+}
+
+@test "comma separated search terms with three terms" {
+	given_pods "a-1 web" "b-1 web" "c-1 web" "d-1 web"
+	run_kubetail a-,b-,c- -d
+	assert_finished
+	assert_line "Using regex '.*a-.*|.*b-.*|.*c-.*' to match pods"
+	assert_line "Will tail 3 logs..."
+	refute_line "d-1"
+}
+
+@test "-e regex matches pods with a regular expression" {
+	given_pods "app1-v1-aaa web" "app1-v2-bbb web" "my-demo-ccc web" "other-ddd web"
+	run_kubetail '^app1-v1|.*my-demo.*' -e regex -d
+	assert_finished
+	assert_line "Using regex '^app1-v1|.*my-demo.*' to match pods"
+	assert_line "Will tail 2 logs..."
+	assert_line "app1-v1-aaa"
+	assert_line "my-demo-ccc"
+}
+
+@test "--regex as the last argument enables regex matching" {
+	given_pods "app1 web" "app2 web" "xapp3 web"
+	run_kubetail '^app' --regex
+	# no -d, so check the preview only
+	assert_line "Using regex '^app' to match pods"
+	assert_line "Will tail 2 logs..."
+}
+
+@test "-e substring keeps substring matching" {
+	given_pods "app1-a web" "xapp1-b web"
+	run_kubetail app1 -e substring -d
+	assert_finished
+	refute_output_contains "Using regex"
+	assert_line "Will tail 2 logs..."
+}
+
+@test "a comma in the search term is a regex character when -e regex is given" {
+	given_pods "a,b web" "a web"
+	run_kubetail 'a,b' -e regex -d
+	assert_finished
+	assert_line "Using regex 'a,b' to match pods"
+	assert_line "Will tail 1 logs..."
+	assert_line "a,b"
+}
+
+# --- label selector ----------------------------------------------------------
+
+@test "-l passes the label selector to kubectl" {
+	given_pods "app1 web" "app2 web"
+	FAKE_SELECTOR_PODS="app2" run_kubetail -l service=my-service -d
+	assert_finished
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "--selector service=my-service"
+	assert_line "Will tail 1 logs..."
+	assert_line "app2"
+}
+
+@test "--selector ignores the pod search term" {
+	given_pods "app1 web" "app2 web"
+	FAKE_SELECTOR_PODS="app1 app2" run_kubetail app1 --selector app=x -d
+	assert_finished
+	assert_line "Will tail 2 logs..."
+}
+
+@test "a label selector with several labels is passed as one argument" {
+	given_pods "app1 web"
+	FAKE_SELECTOR_PODS="app1" run_kubetail --selector 'app=x,tier=backend' -d
+	assert_finished
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "--selector app=x,tier=backend"
+}
+
+# --- namespace -----------------------------------------------------------------
+
+@test "uses the default namespace when the kubectl config has none" {
+	given_pods "my-pod web"
+	run_kubetail my-pod
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n default"
+	while read -r call; do
+		[[ "$call" == *" -n default"* ]]
+	done < <(kubectl_logs_calls)
+}
+
+@test "uses the namespace from the current kubectl context" {
+	given_pods "my-pod web"
+	FAKE_CONFIG_NAMESPACE=team-a run_kubetail my-pod -f false
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "config view --minify --output jsonpath={..namespace}"
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n team-a"
+	[[ "$(kubectl_logs_calls)" == *" -n team-a"* ]]
+}
+
+@test "KUBETAIL_NAMESPACE overrides the namespace of the kubectl context" {
+	given_pods "my-pod web"
+	FAKE_CONFIG_NAMESPACE=team-a KUBETAIL_NAMESPACE=team-b run_kubetail my-pod -f false
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n team-b"
+	refute_file_contains "${FAKE_KUBECTL_LOG}" "team-a"
+}
+
+@test "-n sets the namespace for all kubectl calls" {
+	given_pods "my-pod web"
+	FAKE_CONFIG_NAMESPACE=team-a run_kubetail my-pod -n team-c -f false
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --namespace team-c --field-selector"
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --namespace team-c --output=jsonpath={range"
+	[[ "$(kubectl_logs_calls)" == *"--namespace team-c"* ]]
+}
+
+@test "--namespace overrides KUBETAIL_NAMESPACE" {
+	given_pods "my-pod web"
+	KUBETAIL_NAMESPACE=team-b run_kubetail my-pod --namespace team-c -d
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --namespace team-c"
+	refute_file_contains "${FAKE_KUBECTL_LOG}" "team-b"
+}
+
+@test "an empty -n keeps the default namespace" {
+	given_pods "my-pod web"
+	FAKE_CONFIG_NAMESPACE=team-a run_kubetail my-pod -n "" -d
+	assert_finished
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n team-a"
+}
+
+# --- context and cluster -------------------------------------------------------
+
+@test "-t passes the context to every kubectl call that reads pods" {
+	given_pods "my-pod web"
+	run_kubetail my-pod -t int1-context -f false
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --context=int1-context"
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "--context=int1-context --output=jsonpath={range"
+	[[ "$(kubectl_logs_calls)" == "--context=int1-context logs my-pod web "* ]]
+}
+
+@test "--context is not passed when it is not given" {
+	given_pods "my-pod web"
+	run_kubetail my-pod -f false
+	refute_file_contains "${FAKE_KUBECTL_LOG}" "--context"
+}
+
+@test "-r passes the cluster to the pod query and the logs calls" {
+	given_pods "my-pod web"
+	run_kubetail my-pod -r my-cluster -f false
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "--cluster my-cluster --field-selector=status.phase=Running"
+	[[ "$(kubectl_logs_calls)" == *"--cluster my-cluster" ]]
+}
+
+# --- containers ----------------------------------------------------------------
+
+@test "tails every container of a pod" {
+	given_pods "my-pod web sidecar"
+	run_kubetail my-pod -d
+	assert_finished
+	assert_line "Will tail 2 logs..."
+	assert_line "my-pod web"
+	assert_line "my-pod sidecar"
+}
+
+@test "includes init containers" {
+	# The fake returns containers and init containers in the same list, like the jsonpath query does
+	given_pods "my-pod web init-db"
+	run_kubetail my-pod -d
+	assert_finished
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "{.spec['containers', 'initContainers'][*].name}"
+	assert_line "my-pod init-db"
+}
+
+@test "a pod with one container is shown by pod name only" {
+	given_pods "my-pod web"
+	run_kubetail my-pod -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "my-pod"
+}
+
+@test "-c tails only the given container" {
+	given_pods "my-pod web sidecar"
+	run_kubetail my-pod -c web -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "my-pod"
+}
+
+@test "-c can be given several times" {
+	given_pods "my-pod web sidecar metrics"
+	run_kubetail my-pod -c web -c metrics -d
+	assert_finished
+	assert_line "Will tail 2 logs..."
+	assert_line "my-pod web"
+	assert_line "my-pod metrics"
+	refute_line "my-pod sidecar"
+}
+
+@test "-c applies to every matched pod" {
+	given_pods "app-1 web sidecar" "app-2 web sidecar"
+	run_kubetail app -c sidecar -f false
+	[[ "$(kubectl_logs_calls)" == *"logs app-1 sidecar "* ]]
+	[[ "$(kubectl_logs_calls)" == *"logs app-2 sidecar "* ]]
+	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 2 ]
+}
+
+@test "--container sets the container" {
+	given_pods "my-pod web sidecar"
+	run_kubetail my-pod --container sidecar -f false
+	[[ "$(kubectl_logs_calls)" == *"logs my-pod sidecar "* ]]
+}
+
+@test "counts every pod and container that will be tailed" {
+	given_pods "app-1 web sidecar" "app-2 web" "app-3 web sidecar init"
+	run_kubetail app -d
+	assert_finished
+	assert_line "Will tail 6 logs..."
+}
+
+@test "dry run does not read any logs" {
+	given_pods "my-pod web"
+	run_kubetail my-pod -d
+	assert_finished
+	[ -z "$(kubectl_logs_calls)" ]
+	refute_output_contains "log from"
+}
+
+@test "--dry-run is the same as -d" {
+	given_pods "my-pod web"
+	run_kubetail my-pod --dry-run
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	[ -z "$(kubectl_logs_calls)" ]
+}
