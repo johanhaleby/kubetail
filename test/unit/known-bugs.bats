@@ -33,7 +33,6 @@ setup() {
 }
 
 @test "uses the namespace of the context given with --context (#109)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/109"
 	given_pods "my-pod web"
 	FAKE_CONFIG_NAMESPACE=dev FAKE_CONTEXT_NAMESPACES="prod:prod-ns" run_kubetail my-pod --context prod -d
 	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --context=prod -n prod-ns"
