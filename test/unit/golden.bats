@@ -19,12 +19,11 @@ setup() {
 }
 
 # Prints the output with the preview first, as is, and the log lines after it sorted. With -b false
-# on macOS, script echoes the end of its empty stdin as ^D and two backspaces before the first log
-# line. That comes from the terminal, not from kubetail, and the logs in these tests hold neither
-# character, so both are removed.
+# on macOS, script echoes the end of its empty stdin as the two characters ^D and two backspaces
+# before the first log line. That comes from the terminal, not from kubetail, so it is removed.
 normalized_output() {
-	local cleaned
-	cleaned=$(printf '%s\n' "$output" | LC_ALL=C tr -d '\004\010')
+	local eof_echo=$'^D\b\b'
+	local cleaned="${output//${eof_echo}/}"
 	local preview_lines
 	preview_lines=$(( ${#lines[@]} > 0 ? $(printf '%s\n' "$cleaned" | grep -n 'Will tail' | cut -d: -f1) : 0 ))
 	local count
