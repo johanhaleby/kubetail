@@ -19,8 +19,9 @@ setup_file() {
 		[ -n "$(kubectl get pod slow-init --namespace "${NAMESPACE}" --output=jsonpath='{.status.initContainerStatuses[0].state.running.startedAt}')" ] && break
 		sleep 2
 	done
-	# An ephemeral container, as kubectl debug adds them
-	kubectl debug multi-container --namespace "${NAMESPACE}" --image=busybox:1.36 --container=debugger -- \
+	# An ephemeral container, as kubectl debug adds them. A pod that an earlier run left has it already.
+	[ -n "$(kubectl get pod multi-container --namespace "${NAMESPACE}" --output=jsonpath='{.spec.ephemeralContainers[*].name}')" ] ||
+		kubectl debug multi-container --namespace "${NAMESPACE}" --image=busybox:1.36 --container=debugger -- \
 		sh -c 'i=0; while true; do echo "debugger line $i"; i=$((i+1)); sleep 1; done'
 	for i in $(seq 1 60); do
 		[ -n "$(kubectl get pod multi-container --namespace "${NAMESPACE}" --output=jsonpath='{.status.ephemeralContainerStatuses[0].state.running.startedAt}')" ] && break

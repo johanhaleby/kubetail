@@ -408,13 +408,13 @@ pods_template='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{rang
 
 # Prints the pods that can be tailed, in the format of pods_template, with only the containers that
 # have started, which are the ones that have a container ID. A pod is left out when none of its
-# containers has started. So a pending pod is tailed while its init container runs (#115), but not
+# containers has started, where ephemeral containers count only with -c. So a pending pod is tailed while its init container runs (#115), but not
 # while it can't be scheduled or its image can't be pulled. Pods that have failed, such as evicted
 # pods, or have succeeded, are left out (#131), by the server, and pods in phase Unknown here.
 function list_pods {
 	${KUBECTL_BIN} get pods ${context:+--context=${context}} "${selector[@]}" ${namespace_arg} ${cluster} \
 		--field-selector=status.phase!=Failed,status.phase!=Succeeded --output=jsonpath="${pods_template}" |
-		awk -F '\t' -v OFS='\t' '
+		awk -F '\t' -v OFS='\t' -v with_ephemeral="${#containers[@]}" '
 			function started_only(names,   n, i, list, kept) {
 				n = split(names, list, " ")
 				kept = ""
@@ -431,7 +431,8 @@ function list_pods {
 				}
 				$3 = started_only($3)
 				$5 = started_only($5)
-				if ($3 != "" || $5 != "") print
+				# Ephemeral containers are only tailed with -c
+				if ($3 != "" || (with_ephemeral > 0 && $5 != "")) print
 			}'
 }
 

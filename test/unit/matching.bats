@@ -66,10 +66,16 @@ setup() {
 
 @test "tails the containers of a running pod that have started, and not its waiting containers" {
 	given_pods "app-1 web sidecar::waiting"
-	run_kubetail app -d
+	run_kubetail app -f false
 	assert_finished
-	assert_line "Will tail 1 logs..."
-	assert_line "app-1"
+	[ "$(kubectl_logs_calls)" = "logs app-1 web -f=false --previous=false --tail=10 -n default" ]
+}
+
+@test "leaves out a pending pod where only an ephemeral container has started, without -c" {
+	given_pods "app-1 phase=Pending web::waiting +debugger"
+	run_kubetail app -d
+	[ "$status" -eq 1 ]
+	assert_output_contains "No pod exists that matches app"
 }
 
 @test "tails a container that waits to restart, since kubectl logs prints its last instance" {
