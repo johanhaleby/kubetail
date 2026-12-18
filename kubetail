@@ -414,18 +414,27 @@ if [ ${colored_output} != "false" ]; then
 	export TERM=xterm-256color
 fi
 
-# Function that kills all kubectl processes that are started by kubetail in the background
-# Prints the processes started by process $1, children after their own children. $processes holds
-# the "pid ppid" pairs from ps, read before any process is killed.
+# Prints the processes started by process $1, each one before the processes it started, from
+# $processes, which holds the "pid ppid" pairs from ps
 function descendants {
-	local child
-	for child in $(awk -v parent="$1" '$2 == parent { print $1 }' <<< "${processes}"); do
-		descendants "${child}"
-		echo "${child}"
-	done
+	awk -v root="$1" '
+		{ children[$2] = children[$2] " " $1 }
+		END {
+			queue[0] = root
+			count = 1
+			for (i = 0; i < count; i++) {
+				n = split(children[queue[i]], found, " ")
+				for (j = 1; j <= n; j++) queue[count++] = found[j]
+			}
+			for (i = 1; i < count; i++) print queue[i]
+		}' <<< "${processes}"
 }
 
+# Function that kills all kubectl processes that are started by kubetail in the background
 function kill_kubectl_processes {
+	# A second Ctrl+C must not stop kubetail before it has stopped its processes, since the kubectl
+	# processes in the background ignore SIGINT
+	trap '' INT TERM HUP
 	# Only the processes kubetail started are stopped, not the rest of its process group, which
 	# includes the shell or script that runs kubetail (#108). If ps can't be run, all of the
 	# process group is stopped as before.
@@ -435,7 +444,9 @@ function kill_kubectl_processes {
 	fi
 	local pids
 	pids=$(descendants $$)
-	# The descendants also include the subshell that runs this function's own $(...)
+	# The shells that wait for the kubectl processes are stopped before the kubectl processes, so
+	# that they don't report the kubectl processes as terminated. The descendants also include the
+	# subshell that runs this function's own $(...).
 	[ -n "${pids}" ] && kill ${pids} 2>/dev/null
 	return 0
 }
@@ -579,7 +590,9 @@ then
 fi
 
 
-command_to_run="tail ${tail_follow_command} -n +1 <( eval "${command_to_tail}" )"
+# The shell that runs the log commands ignores SIGINT, like the commands in its background, so that
+# Ctrl+C doesn't stop it before kubetail has found the commands to stop them
+command_to_run="tail ${tail_follow_command} -n +1 <( trap '' INT; eval "${command_to_tail}" )"
 
 if [ "${line_buffered}" == "false" ]; then
 	# script runs the command in a terminal, so that the programs it pipes to don't buffer their output.

@@ -97,3 +97,46 @@ none_alive() {
 	kill -TERM "${KUBETAIL_PID}"
 	wait_until '[ -z "$(followers)" ]'
 }
+
+@test "stops the kubectl processes it started when Ctrl+C is pressed again while it stops them" {
+	given_pods "app-1 web" "app-2 web"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+	# Ctrl+C signals the whole process group. Some of these arrive while kubetail stops its processes.
+	local i
+	for i in $(seq 1 30); do
+		kill -INT -- "-${KUBETAIL_PID}" 2>/dev/null || break
+		sleep 0.01
+	done
+	wait_until '[ -z "$(followers)" ]'
+}
+
+@test "stops its whole process group when ps is not installed" {
+	unset KUBECTL_BIN
+	given_pods "my-pod app"
+	local dir
+	dir="${BATS_TEST_TMPDIR}/no-ps-bin"
+	mkdir -p "$dir"
+	local tool
+	for tool in bash env basename tput xargs grep cut tail jq script uname cat tr printf sed sleep echo awk; do
+		if type -P "$tool" > /dev/null; then
+			ln -sf "$(type -P "$tool")" "$dir/$tool"
+		fi
+	done
+	ln -sf "${HELPERS}/kubectl" "$dir/kubectl"
+	# exec keeps the process id, so KUBETAIL_PID is kubetail itself
+	printf '#!/bin/bash\nexec /usr/bin/env PATH="%s" "%s" "$@"\n' "$dir" "${KUBETAIL}" > "${BATS_TEST_TMPDIR}/kubetail-without-ps"
+	chmod +x "${BATS_TEST_TMPDIR}/kubetail-without-ps"
+	KUBETAIL="${BATS_TEST_TMPDIR}/kubetail-without-ps" start_kubetail my-pod
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	kill -TERM "${KUBETAIL_PID}"
+	wait_until '[ -z "$(followers)" ]'
+}
+
+@test "stops the kubectl processes it started on Ctrl+C" {
+	given_pods "app-1 web" "app-2 web"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+	kill -INT -- "-${KUBETAIL_PID}"
+	wait_until '[ -z "$(followers)" ]'
+}

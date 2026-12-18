@@ -259,18 +259,6 @@ isolated_path() {
 	assert_output_contains "Defaults to the namespace of the kubectl context."
 }
 
-@test "still exits when ps is not installed" {
-	unset KUBECTL_BIN
-	given_pods "my-pod app"
-	local dir
-	dir=$(isolated_path kubectl)
-	rm "$dir/ps"
-	run "${HELPERS}/run-isolated" 10 /usr/bin/env PATH="$dir" "${KUBETAIL}" my-pod -f false
-	# Without ps, kubetail stops its whole process group as before #108, which can also stop kubetail itself
-	[ "$status" -eq 0 ] || [ "$status" -eq 143 ]
-	assert_output_contains "log from my-pod/app"
-}
-
 @test "uses the kubectl given in KUBECTL_BIN" {
 	given_pods "my-pod app"
 	local custom="${BATS_TEST_TMPDIR}/my-kubectl"

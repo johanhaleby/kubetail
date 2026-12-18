@@ -15,6 +15,9 @@ my $pid = fork();
 die "fork failed: $!" unless defined $pid;
 if ($pid == 0) {
     setpgrp(0, 0);
+    # A command started in the background of a script ignores SIGINT. Restore it, so that tests can
+    # send SIGINT like Ctrl+C in a terminal does.
+    $SIG{INT} = 'DEFAULT';
     exec @ARGV or die "exec failed: $!";
 }
 setpgrp($pid, $pid);
