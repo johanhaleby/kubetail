@@ -443,8 +443,9 @@ descendant_states() {
 @test "passes a current context with a space in its name as one argument" {
 	export FAKE_CURRENT_CONTEXT="my ctx" FAKE_CONTEXT_NAMESPACES="my:default"
 	given_pods "app-1 web"
-	run_kubetail app -d
+	# Without -d, so that kubectl logs runs too, which fails on an argument it doesn't expect
+	run_kubetail app -f false
 	assert_finished
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "--context=my ctx"
+	assert_output_contains "log from app-1/web"
 	refute_output_contains "unsupported call"
 }
