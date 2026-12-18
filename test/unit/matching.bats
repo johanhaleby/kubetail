@@ -310,6 +310,13 @@ setup() {
 	refute_line "my-pod sidecar"
 }
 
+@test "pod names that look like the same number are told apart" {
+	given_pods "1 web" "01 sidecar"
+	run_kubetail '^1$' -e regex -f false
+	assert_finished
+	[ "$(kubectl_logs_calls)" = "logs 1 web -f=false --previous=false --tail=10 -n default" ]
+}
+
 @test "-c applies to every matched pod" {
 	given_pods "app-1 web sidecar" "app-2 web sidecar"
 	run_kubetail app -c sidecar -f false

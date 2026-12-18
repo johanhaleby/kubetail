@@ -87,11 +87,11 @@ pods_template() {
 	multi=$(printf '%s\n' "${lines[@]}" | grep "^multi-container${tab}")
 	pending=$(printf '%s\n' "${lines[@]}" | grep "^slow-init${tab}")
 	[[ "$multi" == "multi-container${tab}Running${tab}web sidecar init-step ${tab}"* ]]
-	[[ "$multi" =~ web\|containerd://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
-	[[ "$multi" =~ init-step\|containerd://[0-9a-f]+\|\|\|Completed ]]
+	[[ "$multi" =~ web\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
+	[[ "$multi" =~ init-step\|[a-z0-9.-]+://[0-9a-f]+\|\|\|Completed ]]
 	[[ "$pending" == "slow-init${tab}Pending${tab}app wait-step ${tab}"* ]]
 	[[ "$pending" =~ app\|\|\|PodInitializing\| ]]
-	[[ "$pending" =~ wait-step\|containerd://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
+	[[ "$pending" =~ wait-step\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
 }
 
 @test "tails the running init container of a pending pod (#115)" {

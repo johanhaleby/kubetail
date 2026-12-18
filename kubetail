@@ -419,7 +419,7 @@ function list_pods {
 function containers_of {
 	local pod_containers names='$3'
 	[ ${#containers[@]} -eq 0 ] || names='$3 " " $5'
-	pod_containers=$(printf '%s\n' "${pods}" | awk -F '\t' -v pod="$1" '$1 == pod { n = split('"${names}"', names, " "); for (i = 1; i <= n; i++) print names[i] }')
+	pod_containers=$(printf '%s\n' "${pods}" | awk -F '\t' -v pod="$1" '($1 "") == (pod "") { n = split('"${names}"', names, " "); for (i = 1; i <= n; i++) print names[i] }')
 	if [ ${#containers[@]} -eq 0 ]; then
 		printf '%s\n' "${pod_containers}" | grep -v '^$'
 	else
