@@ -9,7 +9,8 @@
 #                           where each container is "<name>[:<containerID>[:<state>]]". The phase
 #                           defaults to Running, the containerID to <pod>-<name>-1 and the state to
 #                           running. The state is running, waiting, terminated or none, for a
-#                           container that has no status yet. The file can change during a test.
+#                           container that has no status yet. A name that starts with "+" is an
+#                           ephemeral container. The file can change during a test.
 #   FAKE_SELECTOR_PODS      Space separated pod names returned when --selector is used
 #   FAKE_CONFIG_NAMESPACE   Namespace returned by "config view --minify"
 #   FAKE_CONTEXT_NAMESPACES Namespaces of other contexts, "<context>:<namespace> ...",
@@ -33,7 +34,7 @@ pod_names() {
 
 # Prints pod $1 with the containers $2... as kubetail's pods_template does
 print_pod() {
-	local name="$1" phase=Running specs="" statuses="" token container id state
+	local name="$1" phase=Running specs="" statuses="" ephemeral="" token container id state
 	shift
 	for token in "$@"; do
 		case "$token" in
@@ -49,14 +50,20 @@ print_pod() {
 				id="${id%%:*}"
 			fi
 		fi
-		specs+="${container} "
+		if [[ "${container}" == +* ]]; then
+			container="${container#+}"
+			[[ "$token" == *:* ]] || id="${name}-${container}-1"
+			ephemeral+="${container} "
+		else
+			specs+="${container} "
+		fi
 		case "$state" in
 		running) statuses+="${container}|${id}|2024-01-01T00:00:00Z|| " ;;
 		waiting) statuses+="${container}|${id}||ContainerCreating| " ;;
 		terminated) statuses+="${container}|${id}|||Completed " ;;
 		esac
 	done
-	printf '%s\t%s\t%s\t%s\n' "$name" "$phase" "$specs" "$statuses"
+	printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$phase" "$specs" "$statuses" "$ephemeral"
 }
 
 has_arg() {

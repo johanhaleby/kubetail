@@ -58,7 +58,7 @@ setup() {
 }
 
 @test "lists the containers of a pending pod that has no container status yet" {
-	given_pods "app-1 phase=Pending web:none init-db:none"
+	given_pods "app-1 phase=Pending web::none init-db::none"
 	run_kubetail app -d
 	assert_finished
 	assert_line "Will tail 2 logs..."
@@ -316,6 +316,16 @@ setup() {
 	[[ "$(kubectl_logs_calls)" == *"logs app-1 sidecar "* ]]
 	[[ "$(kubectl_logs_calls)" == *"logs app-2 sidecar "* ]]
 	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 2 ]
+}
+
+@test "-c tails an ephemeral container, which isn't tailed without -c" {
+	given_pods "app-1 web +debugger"
+	run_kubetail app -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	run_kubetail app -c debugger -f false
+	assert_finished
+	[ "$(kubectl_logs_calls)" = "logs app-1 debugger -f=false --previous=false --tail=10 -n default" ]
 }
 
 @test "-c leaves out the pods that don't have the container" {

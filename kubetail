@@ -398,12 +398,13 @@ if [ "${regex}" == 'regex' ]; then
 fi
 
 # One line per pod, with tab separated fields: the pod name, its phase, the names of its containers
-# and init containers, and for each container that has a status, its
-# "name|containerID|startedAt when running|reason when waiting|reason when terminated".
+# and init containers, for each container that has a status its
+# "name|containerID|startedAt when running|reason when waiting|reason when terminated", and the
+# names of its ephemeral containers, such as those of kubectl debug.
 # The template is kept in a variable because bash 3.2 brace-expands the commas of a template inside
 # "$(...)" (#169).
 container_status_template='{.name}{"|"}{.containerID}{"|"}{.state.running.startedAt}{"|"}{.state.waiting.reason}{"|"}{.state.terminated.reason}{" "}'
-pods_template='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{range .spec.containers[*]}{.name}{" "}{end}{range .spec.initContainers[*]}{.name}{" "}{end}{"\t"}{range .status.containerStatuses[*]}'"${container_status_template}"'{end}{range .status.initContainerStatuses[*]}'"${container_status_template}"'{end}{"\n"}{end}'
+pods_template='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{range .spec.containers[*]}{.name}{" "}{end}{range .spec.initContainers[*]}{.name}{" "}{end}{"\t"}{range .status.containerStatuses[*]}'"${container_status_template}"'{end}{range .status.initContainerStatuses[*]}'"${container_status_template}"'{end}{range .status.ephemeralContainerStatuses[*]}'"${container_status_template}"'{end}{"\t"}{range .spec.ephemeralContainers[*]}{.name}{" "}{end}{"\n"}{end}'
 
 # Prints the pods that can be tailed, in the format of pods_template. Pods that are running, or
 # pending with an init container running, can be tailed. Pods that have failed, such as evicted
@@ -414,10 +415,11 @@ function list_pods {
 }
 
 # Prints the containers and init containers of pod $1, one per line, from $pods. With -c, only the
-# given containers that the pod has are printed.
+# given containers that the pod has are printed, and these can also be ephemeral containers.
 function containers_of {
-	local pod_containers
-	pod_containers=$(printf '%s\n' "${pods}" | awk -F '\t' -v pod="$1" '$1 == pod { n = split($3, names, " "); for (i = 1; i <= n; i++) print names[i] }')
+	local pod_containers names='$3'
+	[ ${#containers[@]} -eq 0 ] || names='$3 " " $5'
+	pod_containers=$(printf '%s\n' "${pods}" | awk -F '\t' -v pod="$1" '$1 == pod { n = split('"${names}"', names, " "); for (i = 1; i <= n; i++) print names[i] }')
 	if [ ${#containers[@]} -eq 0 ]; then
 		printf '%s\n' "${pod_containers}" | grep -v '^$'
 	else
