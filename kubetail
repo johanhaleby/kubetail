@@ -897,7 +897,9 @@ function begin_stream {
 	start_stream "${stream_pods[$i]}" "${stream_containers[$i]}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" "${history}"
 	stream_pids[$i]=$!
 	stream_started_at[$i]="${poll_time}"
-	stream_alive_at[$i]="${poll_time_utc}"
+	# A resumed stream keeps the last time it was seen running, so that lines are not lost when it
+	# fails again at once. check_streams moves it on once it runs.
+	[ "$3" == "resumed" ] || stream_alive_at[$i]="${poll_time_utc}"
 	stream_dead_polls[$i]=0
 }
 
@@ -925,9 +927,10 @@ function set_poll_time {
 # 2 seconds, then 4, 8 and so on, at most a minute. Forgets the streams that have stopped of the pods that are gone, so that a pod that
 # comes back with the same name is tailed again.
 function check_streams {
-	local i delay early
-	# Seconds, as a whole number, since the interval can be a fraction
-	early=$(( 5 + ${watch_interval%.*} ))
+	local i delay early whole
+	# Seconds, as a whole number, since the interval can be a fraction such as .5
+	whole="${watch_interval%.*}"
+	early=$(( 5 + ${whole:-0} ))
 	for i in "${!stream_pods[@]}"; do
 		if kill -0 "${stream_pids[$i]}" 2>/dev/null; then
 			stream_dead_polls[$i]=0
@@ -958,7 +961,9 @@ function check_streams {
 
 # Starts the streams that the pods in $pods need:
 # - a container that has no stream yet, once it has a containerID, with its whole log
-# - a new instance of a container, such as after a restart, with its whole log (#67)
+# - a new instance of a container, such as after a restart, with its whole log (#67), once the
+#   stream of the old instance has stopped. A stream that still runs can already be reading the new
+#   instance, when the container restarted before the stream started.
 # - a container that still runs while its stream stopped, seen on two polls in a row, with the lines
 #   since the last poll that saw the stream running, unless it has to wait after stopping early
 # A resumed stream can repeat the lines of up to one interval and a second, since --since-time
@@ -987,7 +992,7 @@ function watch_pods {
 				indices=("${!stream_pods[@]}")
 				i=${indices[${#indices[@]}-1]}
 				begin_stream "${i}" all
-			elif [ "${id}" != "-" ] && [ "${id}" != "${stream_ids[$i]}" ]; then
+			elif [ "${id}" != "-" ] && [ "${id}" != "${stream_ids[$i]}" ] && [ "${stream_dead_polls[$i]}" -ge 1 ]; then
 				stream_ids[$i]="${id}"
 				begin_stream "${i}" all
 			elif [ "${state}" == "running" ] && [ "${stream_dead_polls[$i]}" -ge 2 ] && [ "${poll_time}" -ge "${stream_retry_at[$i]:-0}" ]; then

@@ -385,7 +385,7 @@ errors() {
 @test "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0" {
 	given_pods "app-1 web"
 	local value
-	for value in 0 abc -1; do
+	for value in 0 abc -1 .; do
 		KUBETAIL_WATCH_INTERVAL="${value}" KUBETAIL_TIMEOUT=5 run_kubetail app
 		[ "$status" -eq 1 ]
 		assert_output_contains "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0"
@@ -395,6 +395,15 @@ errors() {
 	assert_finished
 	KUBETAIL_WATCH_INTERVAL=abc run_kubetail -h
 	assert_finished
+}
+
+@test "KUBETAIL_WATCH_INTERVAL can be a fraction without a leading 0" {
+	given_pods "app-1 web"
+	KUBETAIL_WATCH_INTERVAL=.5 start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	given_pods "app-1 web" "app-2 web"
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+	! grep -q "syntax error" "${KUBETAIL_ERRORS}"
 }
 
 @test "names the container it waits for with -c" {
@@ -457,10 +466,23 @@ descendant_states() {
 	start_kubetail app
 	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
 	given_pods "app-1 web:id-2"
+	# kubectl stops following when the old instance stops
+	pkill -f "sleep ${FAKE_FOLLOW_SECONDS}"
 	wait_until '[ "$(kubectl_logs_calls | wc -l)" -eq 2 ]'
 	[[ "$(kubectl_logs_calls | tail -1)" == "logs app-1 web -f=true --previous=false --tail=-1 -n default" ]]
 	wait_for_polls 3
 	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 2 ]
+}
+
+@test "doesn't tail a new instance again while the stream that may already read it still runs" {
+	given_pods "app-1 web:id-1"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	# As when the container restarted between listing the pods and starting the stream
+	given_pods "app-1 web:id-2"
+	wait_for_polls 3
+	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 1 ]
+	[ "$(followers | wc -l)" -eq 1 ]
 }
 
 @test "tails each instance of a crash-looping container once" {
@@ -560,4 +582,13 @@ descendant_states() {
 	local count
 	count=$(kubectl_logs_calls | wc -l | tr -d ' ')
 	[ "${count}" -ge 2 ] && [ "${count}" -le 3 ]
+}
+
+@test "a resume that fails at once keeps the time to resume from" {
+	given_pods "app-1 web"
+	FAKE_FOLLOW_PODS="nothing" KUBETAIL_WATCH_INTERVAL=0.5 start_kubetail app
+	# Resumes at about 2 and 6 seconds, since each one ends at once
+	sleep 8
+	[ "$(kubectl_logs_calls | grep -c -- --since-time=)" -ge 2 ]
+	[ "$(kubectl_logs_calls | grep -o -- '--since-time=[^ ]*' | sort -u | wc -l | tr -d ' ')" -eq 1 ]
 }
