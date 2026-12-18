@@ -397,3 +397,28 @@ errors() {
 	KUBETAIL_WATCH_INTERVAL=0.5 run_kubetail app -d
 	assert_finished
 }
+
+# The state letters of the processes that kubetail started, such as "S" or "T" for stopped
+descendant_states() {
+	local pid
+	for pid in $(descendants_of "${KUBETAIL_PID}"); do
+		ps -o state= -p "${pid}" 2>/dev/null | cut -c1
+	done | sort -u | tr -d '\n'
+}
+
+@test "Ctrl+Z suspends the streams and the watching too, and fg resumes them" {
+	given_pods "app-1 web"
+	start_kubetail app
+	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
+	kill -TSTP -- "-${KUBETAIL_PID}"
+	wait_until '[ "$(descendant_states)" = "T" ]'
+	local polls
+	polls=$(get_pods_count)
+	given_pods "app-1 web" "app-2 web"
+	sleep 1
+	[ "$(get_pods_count)" -eq "${polls}" ]
+	kill -CONT -- "-${KUBETAIL_PID}"
+	wait_until '[ "$(followers | wc -l)" -eq 2 ]'
+	[[ "$(descendant_states)" != *T* ]]
+	kill -0 "${KUBETAIL_PID}"
+}

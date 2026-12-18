@@ -597,6 +597,40 @@ function descendants {
 		}' <<< "${processes}"
 }
 
+# Prints the process groups that the processes $1 lead, from $processes
+function groups_of {
+	awk -v pids=" $(echo $1) " '$1 == $3 && index(pids, " " $1 " ") { print $1 }' <<< "${processes}"
+}
+
+# Sends signal $1 to the process groups of their own that kubetail's processes run in, which is
+# where the watching runs, together with its streams
+function signal_stream_groups {
+	local group
+	processes=$(ps -A -o pid= -o ppid= -o pgid= 2>/dev/null) || return 0
+	for group in $(groups_of "$(descendants $$)"); do
+		kill "-$1" -- "-${group}" 2>/dev/null
+	done
+}
+
+# On Ctrl+Z the terminal stops kubetail's process group, but not the group that watches. So kubetail
+# stops that group, then itself, and once fg resumes kubetail, it resumes that group too.
+function suspend_streams {
+	signal_stream_groups STOP
+	kill -STOP $$
+	signal_stream_groups CONT
+}
+
+# Waits for the shell $1 that runs the streams. A trap, such as Ctrl+Z's, ends "wait" early, so it
+# waits again while the shell runs.
+function wait_for_streams {
+	local status
+	while true; do
+		wait "$1"
+		status=$?
+		kill -0 "$1" 2>/dev/null || return "${status}"
+	done
+}
+
 # Function that kills all kubectl processes that are started by kubetail in the background
 function kill_kubectl_processes {
 	# A second Ctrl+C must not stop kubetail before it has stopped its processes, since the kubectl
@@ -609,12 +643,11 @@ function kill_kubectl_processes {
 		kill 0
 		return
 	fi
-	local pids groups group
+	local pids group
 	pids=$(descendants $$)
 	# While watching, the streams run in a process group of their own, so the whole group is
 	# stopped, together with a stream that started after ps listed the processes
-	groups=$(awk -v pids=" $(echo ${pids}) " '$1 == $3 && index(pids, " " $1 " ") { print $1 }' <<< "${processes}")
-	for group in ${groups}; do
+	for group in $(groups_of "${pids}"); do
 		kill -TERM -- "-${group}" 2>/dev/null
 	done
 	# The shells that wait for the kubectl processes are stopped before the kubectl processes, so
@@ -631,6 +664,7 @@ trap kill_kubectl_processes EXIT
 # "kubetail ...; next" doesn't go on to "next". bash 3.2 would exit with 129 otherwise, when Ctrl+C
 # interrupts "wait".
 trap 'trap - EXIT; kill_kubectl_processes; trap - INT; kill -INT $$' INT
+trap suspend_streams TSTP
 
 # kubectl prints why it failed, such as a context that does not exist
 pods=$(list_pods) || exit 1
@@ -853,12 +887,12 @@ fi
 # Ctrl+C doesn't stop it before kubetail has found the streams to stop them. It runs in the
 # background, since bash would only run the EXIT trap on Ctrl+C after a command in the foreground
 # that ignores SIGINT has stopped, and "wait" returns at once on Ctrl+C.
-command_to_run="( trap '' INT; run_streams ) & wait \$!"
+command_to_run="( trap '' INT; run_streams ) & wait_for_streams \$!"
 
 kubetail_pid=$$
 
 # What run_streams uses, which bash under script gets with -b false
-streams_functions="print_line output_closed announce colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
+streams_functions="wait_for_streams print_line output_closed announce colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
 streams_variables="kubetail_pid initial_history KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end prefix show_color_index skip_colors selector pod grep_matcher containers pods pods_template watch watch_interval color_index stream_display_names stream_pods stream_containers stream_prefixes stream_colors"
 
 # Kept for announce, since script replaces the stderr of the streams
