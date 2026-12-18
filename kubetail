@@ -427,6 +427,12 @@ if [ "${regex}" == 'regex' ]; then
 	echo "Using regex '${pod}' to match pods"
 	grep_matcher='-E'
 fi
+# grep exits with 2 for a search term it can't use, which would otherwise look like no pod matching
+grep --color=never $grep_matcher "${pod}" < /dev/null > /dev/null 2>&1
+if [ $? -gt 1 ]; then
+	echo "'${pod}' is not a valid search term" >&2
+	exit 1
+fi
 
 # One line per pod, with tab separated fields: the pod name, its phase, the names of its containers
 # and init containers, for each container that has a status its
@@ -793,6 +799,12 @@ function watch_streams {
 	done
 }
 
+# Prints $1 on kubetail's own stderr, which fd 3 holds. With -b false, script puts the stderr of the
+# streams on its output together with their stdout.
+function announce {
+	{ echo "$1" >&3; } 2>/dev/null || echo "$1" >&2
+}
+
 # Starts a stream, with the whole log, for each container of the pods to tail that has no stream yet,
 # and announces it on stderr. Forgets the streams that have ended of the pods that are gone, so that a
 # pod that comes back with the same name is tailed again. When kubectl fails, nothing changes.
@@ -813,9 +825,9 @@ function watch_pods {
 			indices=("${!stream_pods[@]}")
 			i=${indices[${#indices[@]}-1]}
 			if [ "${colored_output}" == "false" ]; then
-				echo "+ ${pod_found} ${container}" >&2
+				announce "+ ${pod_found} ${container}"
 			else
-				echo "${stream_colors[$i]}+ ${pod_found} ${container}${color_end}" >&2
+				announce "${stream_colors[$i]}+ ${pod_found} ${container}${color_end}"
 			fi
 			start_stream "${pod_found}" "${container}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" all
 			stream_pids[$i]=$!
@@ -846,8 +858,11 @@ command_to_run="( trap '' INT; run_streams ) & wait \$!"
 kubetail_pid=$$
 
 # What run_streams uses, which bash under script gets with -b false
-streams_functions="print_line output_closed colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
+streams_functions="print_line output_closed announce colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
 streams_variables="kubetail_pid initial_history KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end prefix show_color_index skip_colors selector pod grep_matcher containers pods pods_template watch watch_interval color_index stream_display_names stream_pods stream_containers stream_prefixes stream_colors"
+
+# Kept for announce, since script replaces the stderr of the streams
+exec 3>&2
 
 if [ "${line_buffered}" == "false" ]; then
 	# script runs the command in a terminal, so that the programs in the streams don't buffer their

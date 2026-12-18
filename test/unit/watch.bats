@@ -294,6 +294,16 @@ errors() {
 	wait_until '[ "$(followers | wc -l)" -eq 1 ]'
 	given_pods "app-1 web" "app-2 web"
 	wait_until 'grep -q "\[app-2\] late line" "${BATS_TEST_TMPDIR}/output"'
+	# script puts stdout and stderr together, but the announcement still goes to kubetail's stderr
+	grep -q "+ app-2 web" "${KUBETAIL_ERRORS}"
+	! grep -q "+ app-2 web" "${BATS_TEST_TMPDIR}/output"
+}
+
+@test "exits with 1 when the regex is not valid, also while watching" {
+	given_pods "app-1 web"
+	KUBETAIL_TIMEOUT=5 run_kubetail '[' -e regex
+	[ "$status" -eq 1 ]
+	assert_output_contains "is not a valid"
 }
 
 @test "-j and -k loglevel apply to a pod that starts later" {
