@@ -410,7 +410,10 @@ color_end=$(tput sgr0)
 
 # Wrap all pod names in the "kubectl logs <name> -f=true/false" command
 display_names_preview=()
-pod_logs_commands=()
+stream_pods=()
+stream_containers=()
+stream_prefixes=()
+stream_colors=()
 i=0
 color_index=0
 
@@ -516,62 +519,79 @@ for pod in ${matching_pods[@]}; do
 			fi
 		fi
 
-		if [ ${colored_output} == "false" ] || [ ${colored_output} == "pod" ]; then
-			colored_line="${prefix_line}\$REPLY"
-		else
-			colored_line="${prefix_line}${color_start}\$REPLY${color_end}"
-		fi
-
-		kubectl_cmd="${KUBECTL_BIN} ${context:+--context=${context}} logs ${pod} ${container} -f=${follow} --previous=${previous} ${since:+--since=${since}} ${tail:+--tail=${tail}} ${namespace_arg} ${cluster}"
-
-		if [ ${colored_output} == "loglevel" ]; then
-			# Log level based coloring with colored pod names
-			colorify_lines_cmd="while read -r; do
-				# Create colored prefix similar to pod mode
-				colored_prefix=\"${prefix_line}\"
-
-				# Apply log level colorization to log content only, keeping pod name colored
-				if echo \"\$REPLY\" | grep -qE '\\b(INFO|info)\\b'; then
-					# INFO: plain white (default terminal color) for log content
-					colored_line=\"\$colored_prefix\$REPLY\"
-				elif echo \"\$REPLY\" | grep -qE '\\b(WARN|warn|WARNING|warning)\\b'; then
-					# WARN: dark yellow for log content
-					colored_line=\"\$colored_prefix\$(tput setaf 3)\$REPLY\$(tput sgr0)\"
-				elif echo \"\$REPLY\" | grep -qE '\\b(ERROR|error|ERR|err)\\b'; then
-					# ERROR: dark red for log content
-					colored_line=\"\$colored_prefix\$(tput setaf 1)\$REPLY\$(tput sgr0)\"
-				elif echo \"\$REPLY\" | grep -qE '\\b(SUCCESS|success)\\b'; then
-					# SUCCESS: dark green for log content
-					colored_line=\"\$colored_prefix\$(tput setaf 2)\$REPLY\$(tput sgr0)\"
-				else
-					# Default: plain log content with colored pod name
-					colored_line=\"\$colored_prefix\$REPLY\"
-				fi
-				echo \"\$colored_line\" | tail -n +1
-			done"
-		else
-			# Original coloring logic for pod/line/false modes
-			colorify_lines_cmd="while read -r; do
-				echo \"$colored_line\" | tail -n +1
-			done"
-		fi
-		if [ "z" == "z$jq_selector" ]; then
-			logs_commands+=("${kubectl_cmd} ${timestamps} | ${colorify_lines_cmd}");
-		else
-			if [ "${timestamps}" = "--timestamps" ]; then
-				# Each line starts with the timestamp from kubectl, so jq parses the rest of the line and
-				# puts the timestamp back in front of the result
-				jq_program="capture(\"^(?<ts>[^ ]+) (?<msg>.*)\$\") as \$p | (\$p.msg | fromjson | ${jq_selector}) as \$v | \$p.ts + \" \" + (\$v | if type == \"string\" then . else tojson end)"
-			else
-				jq_program="fromjson | ${jq_selector}"
-			fi
-			logs_commands+=("${kubectl_cmd} ${timestamps} | jq --unbuffered -r -R --stream '. as \$line | try (${jq_program}) catch \$line' | ${colorify_lines_cmd}");
-		fi
+		stream_pods+=("${pod}")
+		stream_containers+=("${container}")
+		stream_prefixes+=("${prefix_line}")
+		stream_colors+=("${color_start}")
 
 		# There are only 11 usable colors
 		i=$(( ($i+1)%13 ))
 	done
 done
+
+# Prints each line read from stdin with the prefix $1, in the color $2 when the color mode asks for it
+function colorize {
+	local prefix_line="$1" color_start="$2"
+	if [ "${colored_output}" == "loglevel" ]; then
+		# Log level based coloring, the pod name keeps its color from the prefix
+		while read -r; do
+			if echo "$REPLY" | grep -qE '\b(INFO|info)\b'; then
+				# INFO: plain white (default terminal color) for log content
+				echo "${prefix_line}$REPLY"
+			elif echo "$REPLY" | grep -qE '\b(WARN|warn|WARNING|warning)\b'; then
+				# WARN: dark yellow for log content
+				echo "${prefix_line}$(tput setaf 3)$REPLY$(tput sgr0)"
+			elif echo "$REPLY" | grep -qE '\b(ERROR|error|ERR|err)\b'; then
+				# ERROR: dark red for log content
+				echo "${prefix_line}$(tput setaf 1)$REPLY$(tput sgr0)"
+			elif echo "$REPLY" | grep -qE '\b(SUCCESS|success)\b'; then
+				# SUCCESS: dark green for log content
+				echo "${prefix_line}$(tput setaf 2)$REPLY$(tput sgr0)"
+			else
+				echo "${prefix_line}$REPLY"
+			fi
+		done
+	elif [ "${colored_output}" == "false" ] || [ "${colored_output}" == "pod" ]; then
+		while read -r; do
+			echo "${prefix_line}$REPLY"
+		done
+	else
+		while read -r; do
+			echo "${prefix_line}${color_start}$REPLY${color_end}"
+		done
+	fi
+}
+
+# Prints the logs of container $2 of pod $1, with the prefix $3 in the color $4
+function stream_logs {
+	local pod="$1" container="$2" prefix_line="$3" color_start="$4"
+	# These hold more than one argument each, like "-n my-namespace", so they are split on purpose
+	local kubectl_args=(${context:+--context=${context}} logs "${pod}" "${container}" -f="${follow}" --previous="${previous}" ${since:+--since=${since}} ${tail:+--tail=${tail}} ${namespace_arg} ${cluster} ${timestamps})
+	if [ -z "${jq_selector}" ]; then
+		${KUBECTL_BIN} "${kubectl_args[@]}" | colorize "${prefix_line}" "${color_start}"
+	else
+		local jq_program
+		if [ "${timestamps}" = "--timestamps" ]; then
+			# Each line starts with the timestamp from kubectl, so jq parses the rest of the line and
+			# puts the timestamp back in front of the result
+			jq_program='capture("^(?<ts>[^ ]+) (?<msg>.*)$") as $p | ($p.msg | fromjson | '"${jq_selector}"') as $v | $p.ts + " " + ($v | if type == "string" then . else tojson end)'
+		else
+			jq_program="fromjson | ${jq_selector}"
+		fi
+		${KUBECTL_BIN} "${kubectl_args[@]}" | jq --unbuffered -r -R --stream '. as $line | try ('"${jq_program}"') catch $line' | colorize "${prefix_line}" "${color_start}"
+	fi
+}
+
+# Starts a stream for each container in the background, and waits until all of them have stopped.
+# Without the wait, a stream whose shell has exited is no longer a descendant of kubetail, so
+# kill_kubectl_processes can't find it.
+function run_streams {
+	local i
+	for i in "${!stream_pods[@]}"; do
+		stream_logs "${stream_pods[$i]}" "${stream_containers[$i]}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" &
+	done
+	wait
+}
 
 # Preview pod colors
 echo "Will tail ${#display_names_preview[@]} logs..."
@@ -584,12 +604,6 @@ then
 	exit 0
 fi
 
-# Join all log commands into one string separated by " & "
-# The commands run in the background of one shell, and the "wait" keeps that shell running until all
-# of them have stopped. Without it, a command whose shell has exited is no longer a descendant of
-# kubetail, so kill_kubectl_processes can't find it.
-command_to_tail="$(join " & " "${logs_commands[@]}") & wait"
-
 # Aggregate all logs and print to stdout
 # Note that tail +1f doesn't work on some Linux distributions so we use this slightly longer alternative
 # Note that if --follow=false, then the tail command should also not be followed
@@ -600,19 +614,20 @@ then
 fi
 
 
-# The shell that runs the log commands ignores SIGINT, like the commands in its background, so that
-# Ctrl+C doesn't stop it before kubetail has found the commands to stop them
-command_to_run="tail ${tail_follow_command} -n +1 <( trap '' INT; eval "${command_to_tail}" )"
+# The shell that runs the streams ignores SIGINT, like the streams in its background, so that
+# Ctrl+C doesn't stop it before kubetail has found the streams to stop them
+command_to_run="tail ${tail_follow_command} -n +1 <( trap '' INT; run_streams )"
 
 if [ "${line_buffered}" == "false" ]; then
-	# script runs the command in a terminal, so that the programs it pipes to don't buffer their output.
-	# The command is handed to bash as one argument, so the quotes in it (from --jq for example) stay
-	# as they are, and the shell in $SHELL doesn't have to understand bash syntax.
+	# script runs the command in a terminal, so that the programs in the streams don't buffer their
+	# output. bash under script gets the functions and variables the streams use, which declare
+	# quotes itself, and the shell in $SHELL doesn't have to understand bash syntax.
+	streams_definitions="$(declare -f colorize stream_logs run_streams); $(declare -p KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end stream_pods stream_containers stream_prefixes stream_colors 2>/dev/null)"
 	distro="$(uname)"
 	if [[ "$distro" == "Darwin" || "$distro" == "FreeBSD" ]]; then
-		script -q /dev/null "${BASH}" -c "${command_to_run}"
+		script -q /dev/null "${BASH}" -c "${streams_definitions}; ${command_to_run}"
 	else # Linux etc, where script runs the command with $SHELL -c
-		SHELL="${BASH}" script -q -c "${command_to_run}" /dev/null
+		SHELL="${BASH}" script -q -c "${streams_definitions}; ${command_to_run}" /dev/null
 	fi
 else
 	eval "${command_to_run}"
