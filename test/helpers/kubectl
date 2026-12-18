@@ -15,6 +15,10 @@
 #                           is missing, "log from <pod>/<container>" is printed
 #   FAKE_CONTEXTS           Newline separated contexts for "config get-contexts"
 #   FAKE_NAMESPACES         Space separated namespaces for "get namespaces"
+#   FAKE_FOLLOW_SECONDS     When set, "logs -f=true" keeps running after printing the logs, as
+#                           "sleep $FAKE_FOLLOW_SECONDS", so that tests can find the process
+#   FAKE_FOLLOW_PODS        Space separated pods that keep running with FAKE_FOLLOW_SECONDS,
+#                           all pods when empty
 
 printf '%s\n' "$*" >> "${FAKE_KUBECTL_LOG:-/dev/null}"
 
@@ -115,6 +119,10 @@ case "$1 $2" in
 			printf '%s\n' "$line"
 		fi
 	done <<< "$lines"
+	if [ -n "${FAKE_FOLLOW_SECONDS}" ] && has_arg -f=true "$@" &&
+		[[ -z "${FAKE_FOLLOW_PODS}" || " ${FAKE_FOLLOW_PODS} " == *" ${pod} "* ]]; then
+		exec sleep "${FAKE_FOLLOW_SECONDS}"
+	fi
 	;;
 *)
 	echo "fake kubectl: unsupported call: $*" >&2

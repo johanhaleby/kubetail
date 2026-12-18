@@ -7,6 +7,8 @@ This is the same as running "kubectl logs -f <pod>" but for multiple pods.
 
 Just download the [kubetail](https://raw.githubusercontent.com/johanhaleby/kubetail/master/kubetail) file (or any of the [releases](https://github.com/johanhaleby/kubetail/releases)) and you're good to go.
 
+kubetail needs bash and kubectl. It also uses `ps` to find the processes it started, so that it can stop them when it exits. Without `ps`, which some minimal container images leave out, kubetail stops its whole process group instead, which also stops the script that ran it.
+
 ### Homebrew
 
 You can also install kubetail using [brew](https://brew.sh/):

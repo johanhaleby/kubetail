@@ -45,7 +45,7 @@ given_logs() {
 }
 
 # Runs kubetail in its own process group with a timeout, so that its
-# "kill 0" on exit and "tail -f" never affect or block the test runner.
+# "tail -f" never blocks the test runner.
 # Usage: run_kubetail [args...]
 run_kubetail() {
 	run "${HELPERS}/run-isolated" "${KUBETAIL_TIMEOUT:-10}" "${KUBETAIL}" "$@"
@@ -69,13 +69,9 @@ assert_success() {
 	fi
 }
 
-# kubetail ends with "kill 0" (see the EXIT trap in the script), which also
-# signals kubetail itself. Depending on timing it then exits with 0 or with
-# 143 (SIGTERM) after doing its work. This accepts both; the known bug is
-# covered by test/unit/known-bugs.bats.
 assert_finished() {
-	if [ "$status" -ne 0 ] && [ "$status" -ne 143 ]; then
-		echo "expected kubetail to finish (status 0 or 143), got status $status. Output:" >&2
+	if [ "$status" -ne 0 ]; then
+		echo "expected kubetail to finish with status 0, got status $status. Output:" >&2
 		echo "$output" >&2
 		return 1
 	fi

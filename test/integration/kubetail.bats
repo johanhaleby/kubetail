@@ -40,8 +40,7 @@ run_kubetail() {
 }
 
 assert_finished() {
-	# kubetail exits with 0 or, because of "kill 0", 143 (see issue #108)
-	if [ "$status" -ne 0 ] && [ "$status" -ne 143 ]; then
+	if [ "$status" -ne 0 ]; then
 		echo "unexpected status $status. Output:" >&2
 		echo "$output" >&2
 		return 1

@@ -167,7 +167,7 @@ isolated_path() {
 	local dir="${BATS_TEST_TMPDIR}/isolated-bin"
 	mkdir -p "$dir"
 	local tool
-	for tool in bash env basename tput xargs grep cut tail jq script uname cat tr printf sed sleep echo awk; do
+	for tool in bash env basename tput xargs grep cut tail jq script uname cat tr printf sed sleep echo awk ps; do
 		if type -P "$tool" > /dev/null; then
 			ln -sf "$(type -P "$tool")" "$dir/$tool"
 		fi
