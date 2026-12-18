@@ -33,7 +33,7 @@ calculate_default_namespace() {
 }
 
 # Sets default color ouput to 'false' if output is not a terminal
-if [ -n "$(tput colors)" ] && [ "$(tput colors)" -ge 8 ]; then
+if [ -t 1 ] && [ -n "$(tput colors)" ] && [ "$(tput colors)" -ge 8 ]; then
     terminal_aware_default_color=line
 else
     terminal_aware_default_color=false
