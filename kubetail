@@ -397,14 +397,61 @@ if [ "${regex}" == 'regex' ]; then
 	grep_matcher='-E'
 fi
 
-# Get all pods matching the input and put them in an array. If no input then all pods are matched.
-matching_pods=(`${KUBECTL_BIN} get pods ${context:+--context=${context}} "${selector[@]}" ${namespace_arg} ${cluster} --field-selector=status.phase=Running --output=jsonpath='{.items[*].metadata.name}' | xargs -n1 | grep --color=never $grep_matcher "${pod}"`)
-matching_pods_size=${#matching_pods[@]}
+# One line per pod, with tab separated fields: the pod name, its phase, the names of its containers
+# and init containers, and for each container that has a status, its
+# "name|containerID|startedAt when running|reason when waiting|reason when terminated".
+# The template is kept in a variable because bash 3.2 brace-expands the commas of a template inside
+# "$(...)" (#169).
+container_status_template='{.name}{"|"}{.containerID}{"|"}{.state.running.startedAt}{"|"}{.state.waiting.reason}{"|"}{.state.terminated.reason}{" "}'
+pods_template='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{range .spec.containers[*]}{.name}{" "}{end}{range .spec.initContainers[*]}{.name}{" "}{end}{"\t"}{range .status.containerStatuses[*]}'"${container_status_template}"'{end}{range .status.initContainerStatuses[*]}'"${container_status_template}"'{end}{"\n"}{end}'
 
-if [ ${matching_pods_size} -eq 0 ]; then
+# Prints the pods that can be tailed, in the format of pods_template. Pods that are running, or
+# pending with an init container running, can be tailed. Pods that have failed, such as evicted
+# pods, or have succeeded, are left out (#131).
+function list_pods {
+	${KUBECTL_BIN} get pods ${context:+--context=${context}} "${selector[@]}" ${namespace_arg} ${cluster} --output=jsonpath="${pods_template}" |
+		awk -F '\t' '$2 == "Running" || $2 == "Pending"'
+}
+
+# Prints the containers and init containers of pod $1, one per line, from $pods. With -c, only the
+# given containers that the pod has are printed.
+function containers_of {
+	local pod_containers
+	pod_containers=$(printf '%s\n' "${pods}" | awk -F '\t' -v pod="$1" '$1 == pod { n = split($3, names, " "); for (i = 1; i <= n; i++) print names[i] }')
+	if [ ${#containers[@]} -eq 0 ]; then
+		printf '%s\n' "${pod_containers}" | grep -v '^$'
+	else
+		local container
+		for container in "${containers[@]}"; do
+			printf '%s\n' "${pod_containers}" | grep -qxF -- "${container}" && echo "${container}"
+		done
+	fi
+	return 0
+}
+
+pods=$(list_pods)
+
+# The pods whose names match the input. If no input then all pods are matched.
+matching_pods=(`printf '%s\n' "${pods}" | cut -f1 | grep --color=never $grep_matcher "${pod}"`)
+
+if [ ${#matching_pods[@]} -eq 0 ]; then
 	echo "No pod exists that matches ${pod}"
 	exit 1
 fi
+
+# With -c, only the pods that have one of the given containers are tailed
+if [ ${#containers[@]} -gt 0 ]; then
+	pods_with_containers=()
+	for matching_pod in ${matching_pods[@]}; do
+		[ -n "$(containers_of "${matching_pod}")" ] && pods_with_containers+=("${matching_pod}")
+	done
+	if [ ${#pods_with_containers[@]} -eq 0 ]; then
+		echo "No container matching $(join ", " "${containers[@]}") exists in the pods that match ${pod}"
+		exit 1
+	fi
+	matching_pods=("${pods_with_containers[@]}")
+fi
+matching_pods_size=${#matching_pods[@]}
 
 color_end=$(tput sgr0)
 
@@ -469,21 +516,8 @@ function kill_kubectl_processes {
 # (for example when running "kubetail something -c non_matching")
 trap kill_kubectl_processes EXIT
 
-# Putting all needed values in a variable so that multiple requests to Kubernetes api can be avoided, thus making it faster
-# The template is kept in a variable because bash 3.2 brace-expands the comma in it inside "$(...)"
-pods_containers_template="{range .items[*]}{.metadata.name} {.spec['containers', 'initContainers'][*].name} \n{end}"
-all_pods_containers=$(printf '%b\n' "$(${KUBECTL_BIN} get pods ${namespace_arg} ${context:+--context=${context}} ${cluster} --output=jsonpath="${pods_containers_template}")")
-
-
 for pod in ${matching_pods[@]}; do
-	if [ ${#containers[@]} -eq 0 ]; then
-		# Match the full, literal pod name in the first field.
-		pod_containers=($(printf '%s\n' "$all_pods_containers" | awk -v pod="$pod" '
-			index($0, pod " ") == 1 { for (i = 2; i <= NF; i++) print $i }
-		'))
-	else
-		pod_containers=("${containers[@]}")
-	fi
+	pod_containers=($(containers_of "${pod}"))
 
 	for container in ${pod_containers[@]}; do
 		[ ${matching_pods_size} -eq 1 -a ${#pod_containers[@]} -eq 1 ] && single_stream="true" || single_stream="false"

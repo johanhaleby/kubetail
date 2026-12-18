@@ -69,7 +69,8 @@ setup() {
 @test "--cluster is used when looking up the containers of the pods (#162)" {
 	given_pods "my-pod web"
 	run_kubetail my-pod -r my-cluster -d
-	[ "$(grep -c -- '--cluster my-cluster' "${FAKE_KUBECTL_LOG}")" -eq 2 ]
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n default --cluster my-cluster --output=jsonpath={range"
+	[ "$(grep -c 'get pods' "${FAKE_KUBECTL_LOG}")" -eq 1 ]
 }
 
 @test "-k loglevel respects --prefix false (#163)" {

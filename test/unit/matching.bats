@@ -32,10 +32,38 @@ setup() {
 	refute_output_contains "Using regex"
 }
 
-@test "only queries pods that are running" {
+@test "finds the pods and their containers with one kubectl call" {
 	given_pods "my-pod web"
 	run_kubetail my-pod -d
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "--field-selector=status.phase=Running"
+	assert_finished
+	[ "$(kubectl_get_pods_calls | wc -l | tr -d ' ')" -eq 1 ]
+}
+
+@test "leaves out pods that have failed or succeeded (#131)" {
+	given_pods "app-1 web" "app-2 phase=Failed web" "app-3 phase=Succeeded web" "app-4 phase=Unknown web"
+	run_kubetail app -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "app-1"
+	refute_output_contains "app-2"
+	refute_output_contains "app-3"
+	refute_output_contains "app-4"
+}
+
+@test "tails the running init container of a pending pod (#115)" {
+	given_pods "app-1 phase=Pending web::waiting init-db"
+	run_kubetail app -f false
+	assert_finished
+	[[ "$(kubectl_logs_calls)" == *"logs app-1 init-db "* ]]
+}
+
+@test "lists the containers of a pending pod that has no container status yet" {
+	given_pods "app-1 phase=Pending web:none init-db:none"
+	run_kubetail app -d
+	assert_finished
+	assert_line "Will tail 2 logs..."
+	assert_line "app-1 web"
+	assert_line "app-1 init-db"
 }
 
 @test "reports when no pod matches" {
@@ -186,7 +214,6 @@ setup() {
 @test "-n sets the namespace for all kubectl calls" {
 	given_pods "my-pod web"
 	FAKE_CONFIG_NAMESPACE=team-a run_kubetail my-pod -n team-c -f false
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --namespace team-c --field-selector"
 	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --namespace team-c --output=jsonpath={range"
 	[[ "$(kubectl_logs_calls)" == *"--namespace team-c"* ]]
 }
@@ -210,8 +237,7 @@ setup() {
 @test "-t passes the context to every kubectl call that reads pods" {
 	given_pods "my-pod web"
 	run_kubetail my-pod -t int1-context -f false
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --context=int1-context"
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "--context=int1-context --output=jsonpath={range"
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --context=int1-context -n default --output=jsonpath={range"
 	[[ "$(kubectl_logs_calls)" == "--context=int1-context logs my-pod web "* ]]
 }
 
@@ -224,7 +250,7 @@ setup() {
 @test "-r passes the cluster to the pod query and the logs calls" {
 	given_pods "my-pod web"
 	run_kubetail my-pod -r my-cluster -f false
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "--cluster my-cluster --field-selector=status.phase=Running"
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods -n default --cluster my-cluster --output=jsonpath={range"
 	[[ "$(kubectl_logs_calls)" == *"--cluster my-cluster" ]]
 }
 
@@ -244,7 +270,7 @@ setup() {
 	given_pods "my-pod web init-db"
 	run_kubetail my-pod -d
 	assert_finished
-	assert_file_contains "${FAKE_KUBECTL_LOG}" "{.spec['containers', 'initContainers'][*].name}"
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "{range .spec.initContainers[*]}{.name}"
 	assert_line "my-pod init-db"
 }
 
@@ -290,6 +316,21 @@ setup() {
 	[[ "$(kubectl_logs_calls)" == *"logs app-1 sidecar "* ]]
 	[[ "$(kubectl_logs_calls)" == *"logs app-2 sidecar "* ]]
 	[ "$(kubectl_logs_calls | wc -l | tr -d ' ')" -eq 2 ]
+}
+
+@test "-c leaves out the pods that don't have the container" {
+	given_pods "app-1 web sidecar" "app-2 web"
+	run_kubetail app -c sidecar -f false
+	assert_finished
+	[ "$(kubectl_logs_calls)" = "logs app-1 sidecar -f=false --previous=false --tail=10 -n default" ]
+}
+
+@test "-c with a container that no matching pod has exits with 1" {
+	given_pods "app-1 web" "app-2 web"
+	run_kubetail app -c sidecar -c metrics -d
+	[ "$status" -eq 1 ]
+	assert_output_contains "No container matching sidecar, metrics exists in the pods that match app"
+	[ -z "$(kubectl_logs_calls)" ]
 }
 
 @test "--container sets the container" {
