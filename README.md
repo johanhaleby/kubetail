@@ -132,6 +132,10 @@ To tail logs within a specific namespace, make sure to append the namespace flag
 
 	$ kubetail app2 -c container1 -n namespace1
 
+kubetail starts with the last 10 lines of each container and then follows the logs. Use `--tail` for another number of lines, `--tail -1` for all of them, or `--since` for a time range such as `--since 1h`, which shows every line of that hour:
+
+	$ kubetail app2 --since 1h
+
 Supply `-h` for help and additional options:
 
 	$ kubetail -h

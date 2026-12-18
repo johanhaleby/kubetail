@@ -34,7 +34,7 @@ load ../helpers/common
 	KUBETAIL_SINCE=5m KUBETAIL_TAIL=20 KUBETAIL_FOLLOW=false run_kubetail --help
 	assert_success
 	assert_output_contains "Defaults to 5m."
-	assert_output_contains "Defaults to 20, showing all log lines."
+	assert_output_contains "Lines of recent log file to display, -1 for all. Defaults to 20."
 	assert_output_contains "(true|false) Defaults to false."
 }
 
@@ -266,4 +266,11 @@ isolated_path() {
 	KUBECTL_BIN="$custom" run_kubetail my-pod -d
 	assert_finished
 	assert_output_contains "Will tail 1 logs..."
+}
+
+@test "usage says that the last 10 lines are shown by default" {
+	run_kubetail --help
+	assert_success
+	assert_output_contains "Only return logs newer than a relative duration like 5s, 2m, or 3h. Not set by default."
+	assert_output_contains "Lines of recent log file to display, -1 for all. Defaults to 10 when --since isn't given either."
 }

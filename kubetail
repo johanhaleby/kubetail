@@ -40,7 +40,7 @@ else
 fi
 
 default_previous="${KUBETAIL_PREVIOUS:-false}"
-default_since="${KUBETAIL_SINCE:-10s}"
+default_since="${KUBETAIL_SINCE:-}"
 default_follow="${KUBETAIL_FOLLOW:-true}"
 default_prefix="${KUBETAIL_PREFIX:-true}"
 default_line_buffered="${KUBETAIL_LINE_BUFFERED:-}"
@@ -48,7 +48,7 @@ default_colored_output="${KUBETAIL_COLORED_OUTPUT:-$terminal_aware_default_color
 default_timestamps="${KUBETAIL_TIMESTAMPS:-}"
 default_jq_selector="${KUBETAIL_JQ_SELECTOR:-}"
 default_skip_colors="${KUBETAIL_SKIP_COLORS:-7,8}"
-default_tail="${KUBETAIL_TAIL:--1}"
+default_tail="${KUBETAIL_TAIL:-}"
 default_show_color_index="${KUBETAIL_SHOW_COLOR_INDEX:-false}"
 
 follow="${default_follow}"
@@ -85,6 +85,10 @@ print_usage() {
 	if find_kubectl; then
 		namespace_default="\"$(calculate_default_namespace)\""
 	fi
+	local since_default="Not set by default."
+	[ -z "${default_since}" ] || since_default="Defaults to ${default_since}."
+	local tail_default="Defaults to 10 when --since isn't given either."
+	[ -z "${default_tail}" ] || tail_default="Defaults to ${default_tail}."
 	local usage="${PROGNAME} <search term> [-h] [-c] [-n] [-t] [-l] [-f] [-d] [-P] [-p] [-s] [-b] [-e] [-j] [-k] [-z] [-v] [-r] [-i] -- tail multiple Kubernetes pod logs at the same time
 
 where:
@@ -98,7 +102,7 @@ where:
     -d, --dry-run           Print the names of the matched pods and containers, then exit.
     -P, --prefix            Specify if add the pod name prefix before each line. (true|false) Defaults to ${default_prefix}.
     -p, --previous          Return logs for the previous instances of the pods, if available. (true|false) Defaults to ${default_previous}.
-    -s, --since             Only return logs newer than a relative duration like 5s, 2m, or 3h. Defaults to ${default_since}.
+    -s, --since             Only return logs newer than a relative duration like 5s, 2m, or 3h. ${since_default}
     -b, --line-buffered     Controls if lines should be buffered (true|false). Defaults to ${default_line_buffered:-true}.
                             It can be useful to disable this if you're piping to e.g. sed/awk/grep and $PROGNAME doesn't generate enough data
                             for sed/awk/grep to output it immediately.
@@ -112,7 +116,7 @@ where:
                             If you have green foreground on black, this will skip dark grey and some greens: -z 2,8,10
                             Defaults to: ${default_skip_colors}.
         --timestamps        Show timestamps for each log line. (true|false) Defaults to ${default_timestamps:-false}.
-        --tail              Lines of recent log file to display. Defaults to ${default_tail}, showing all log lines.
+        --tail              Lines of recent log file to display, -1 for all. ${tail_default}
     -v, --version           Prints the kubetail version.
     -r, --cluster           The name of the kubeconfig cluster to use.
     -i, --show-color-index  Show the color index before the pod name prefix that is shown before each log line.
@@ -197,7 +201,7 @@ if [ "$#" -ne 0 ]; then
 			;;
 		-s|--since)
 			if [ -z "$value" ]; then
-				since="${default_since}"
+				since="10s"
 			else
 				since="$value"
 			fi
@@ -280,7 +284,7 @@ if [ "$#" -ne 0 ]; then
 			;;
 		--tail)
 			if [ -z "$value" ]; then
-				tail="${default_tail}"
+				tail="10"
 			else
 				tail="$value"
 			fi
@@ -335,6 +339,12 @@ fi
 
 if [ -z "${namespace_arg}" ]; then
 	namespace_arg="-n $(calculate_default_namespace)"
+fi
+
+# Without --since or --tail, the last lines of each container are shown, so that a pod that has been
+# quiet for a while still shows what it last did
+if [ -z "${since}" ] && [ -z "${tail}" ]; then
+	tail=10
 fi
 
 # Validate colored_output option
@@ -512,7 +522,7 @@ for pod in ${matching_pods[@]}; do
 			colored_line="${prefix_line}${color_start}\$REPLY${color_end}"
 		fi
 
-		kubectl_cmd="${KUBECTL_BIN} ${context:+--context=${context}} logs ${pod} ${container} -f=${follow} --previous=${previous} --since=${since} --tail=${tail} ${namespace_arg} ${cluster}"
+		kubectl_cmd="${KUBECTL_BIN} ${context:+--context=${context}} logs ${pod} ${container} -f=${follow} --previous=${previous} ${since:+--since=${since}} ${tail:+--tail=${tail}} ${namespace_arg} ${cluster}"
 
 		if [ ${colored_output} == "loglevel" ]; then
 			# Log level based coloring with colored pod names

@@ -146,6 +146,18 @@ count_lines_starting_with() {
 	[ "$(count_lines_starting_with "[single-container] main line")" -eq 2 ]
 }
 
+@test "shows the last 10 lines of each container by default" {
+	# The container prints a line every second, so wait until it has printed more than 10
+	local i
+	for i in $(seq 1 30); do
+		[ "$(kubectl logs -n "${NAMESPACE}" single-container | wc -l)" -gt 10 ] && break
+		sleep 1
+	done
+	run_kubetail single-container -f false
+	assert_finished
+	[ "$(count_lines_starting_with "[single-container] main line")" -eq 10 ]
+}
+
 @test "--since limits how old the logs are" {
 	run_kubetail single-container -f false --since 1s
 	assert_finished
