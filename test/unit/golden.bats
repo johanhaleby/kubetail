@@ -2,6 +2,7 @@
 # The exact output of kubetail, byte for byte, for each color mode, with and without --jq and
 # --line-buffered false. The expected output is in test/unit/golden/<name>.txt. The lines from
 # different pods can come in any order, so the log lines are compared sorted, after the preview.
+# Each line is compared byte for byte. Blank lines at the end are not, since bats run drops them.
 #
 # To write the files again after a change that is meant to change the output:
 #   UPDATE_GOLDEN=1 bats test/unit/golden.bats
