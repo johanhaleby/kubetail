@@ -31,6 +31,10 @@
 #                           "sleep $FAKE_FOLLOW_SECONDS", so that tests can find the process
 #   FAKE_FOLLOW_PODS        Space separated pods that keep running with FAKE_FOLLOW_SECONDS,
 #                           all pods when empty
+#   FAKE_FAIL_PODS          Space separated pods for which "logs" fails at once, as for a container
+#                           that can't be read
+#   FAKE_FAIL_PODS_FILE     A file that holds FAKE_FAIL_PODS instead, so that it can change during a
+#                           test
 
 printf '%s\n' "$*" >> "${FAKE_KUBECTL_LOG:-/dev/null}"
 
@@ -166,6 +170,12 @@ case "$1 $2" in
 "logs "*)
 	pod="$2"
 	container="$3"
+	fail_pods="${FAKE_FAIL_PODS}"
+	[ -z "${FAKE_FAIL_PODS_FILE}" ] || fail_pods=$(cat "${FAKE_FAIL_PODS_FILE}" 2>/dev/null)
+	if [[ " ${fail_pods} " == *" ${pod} "* ]]; then
+		echo "error: container ${container} in pod ${pod} is waiting to start" >&2
+		exit 1
+	fi
 	timestamps=false
 	has_arg --timestamps "$@" && timestamps=true
 	file="${FAKE_LOGS_DIR}/${pod}_${container}.log"
