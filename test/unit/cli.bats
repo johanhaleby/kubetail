@@ -167,7 +167,7 @@ isolated_path() {
 	local dir="${BATS_TEST_TMPDIR}/isolated-bin"
 	mkdir -p "$dir"
 	local tool
-	for tool in bash env basename tput xargs grep cut tail jq script uname cat tr printf sed sleep echo awk; do
+	for tool in bash env basename tput xargs grep cut tail jq script uname cat tr printf sed sleep echo awk ps; do
 		if type -P "$tool" > /dev/null; then
 			ln -sf "$(type -P "$tool")" "$dir/$tool"
 		fi
@@ -257,6 +257,18 @@ isolated_path() {
 	KUBECTL_BIN=no-such-kubectl run_kubetail --help
 	assert_success
 	assert_output_contains "Defaults to the namespace of the kubectl context."
+}
+
+@test "still exits when ps is not installed" {
+	unset KUBECTL_BIN
+	given_pods "my-pod app"
+	local dir
+	dir=$(isolated_path kubectl)
+	rm "$dir/ps"
+	run "${HELPERS}/run-isolated" 10 /usr/bin/env PATH="$dir" "${KUBETAIL}" my-pod -f false
+	# Without ps, kubetail stops its whole process group as before #108, which can also stop kubetail itself
+	[ "$status" -eq 0 ] || [ "$status" -eq 143 ]
+	assert_output_contains "log from my-pod/app"
 }
 
 @test "uses the kubectl given in KUBECTL_BIN" {

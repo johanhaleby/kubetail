@@ -1,10 +1,11 @@
 #!/usr/bin/env perl
 # Usage: run-isolated <timeout-seconds> <command> [args...]
 #
-# Runs the command in its own process group. kubetail ends with "kill 0",
-# which signals its whole process group; without this the test runner would
-# be killed too. When the timeout expires, the whole group is terminated and
-# the exit status is 124 (like GNU timeout).
+# Runs the command in its own process group with a timeout, so that a
+# kubetail that keeps following logs never blocks the test runner, and a bug
+# that signals the process group (like #108) never kills it. When the timeout
+# expires, the whole group is terminated and the exit status is 124 (like
+# GNU timeout).
 use strict;
 use warnings;
 use POSIX ();

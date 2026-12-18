@@ -11,14 +11,12 @@ setup() {
 }
 
 @test "exits with status 0 after printing logs with --follow false (#108)" {
-	skip "kubetail runs 'kill 0' on exit: https://github.com/johanhaleby/kubetail/issues/108"
 	given_pods "my-pod web"
 	run_kubetail my-pod -f false
 	[ "$status" -eq 0 ]
 }
 
 @test "does not kill the shell script that runs it (#108)" {
-	skip "kubetail runs 'kill 0' on exit: https://github.com/johanhaleby/kubetail/issues/108"
 	given_pods "my-pod web"
 	run "${HELPERS}/run-isolated" 10 bash -c '"$1" my-pod -d > /dev/null; echo "script continued"' _ "${KUBETAIL}"
 	assert_output_contains "script continued"

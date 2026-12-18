@@ -415,8 +415,29 @@ if [ ${colored_output} != "false" ]; then
 fi
 
 # Function that kills all kubectl processes that are started by kubetail in the background
+# Prints the processes started by process $1, children after their own children. $processes holds
+# the "pid ppid" pairs from ps, read before any process is killed.
+function descendants {
+	local child
+	for child in $(awk -v parent="$1" '$2 == parent { print $1 }' <<< "${processes}"); do
+		descendants "${child}"
+		echo "${child}"
+	done
+}
+
 function kill_kubectl_processes {
-	kill 0
+	# Only the processes kubetail started are stopped, not the rest of its process group, which
+	# includes the shell or script that runs kubetail (#108). If ps can't be run, all of the
+	# process group is stopped as before.
+	if ! processes=$(ps -A -o pid= -o ppid= 2>/dev/null) || [ -z "${processes}" ]; then
+		kill 0
+		return
+	fi
+	local pids
+	pids=$(descendants $$)
+	# The descendants also include the subshell that runs this function's own $(...)
+	[ -n "${pids}" ] && kill ${pids} 2>/dev/null
+	return 0
 }
 
 # Invoke the "kill_kubectl_processes" function when the script is stopped (including ctrl+c)
@@ -543,7 +564,10 @@ then
 fi
 
 # Join all log commands into one string separated by " & "
-command_to_tail=$(join " & " "${logs_commands[@]}")
+# The commands run in the background of one shell, and the "wait" keeps that shell running until all
+# of them have stopped. Without it, a command whose shell has exited is no longer a descendant of
+# kubetail, so kill_kubectl_processes can't find it.
+command_to_tail="$(join " & " "${logs_commands[@]}") & wait"
 
 # Aggregate all logs and print to stdout
 # Note that tail +1f doesn't work on some Linux distributions so we use this slightly longer alternative
