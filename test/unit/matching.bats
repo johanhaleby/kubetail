@@ -164,6 +164,25 @@ setup() {
 	refute_file_contains "${FAKE_KUBECTL_LOG}" "team-a"
 }
 
+@test "KUBETAIL_NAMESPACE overrides the namespace of the context given with --context" {
+	given_pods "my-pod web"
+	FAKE_CONTEXT_NAMESPACES="prod:prod-ns" KUBETAIL_NAMESPACE=team-b run_kubetail my-pod --context prod -d
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --context=prod -n team-b"
+}
+
+@test "-n overrides the namespace of the context given with --context" {
+	given_pods "my-pod web"
+	FAKE_CONTEXT_NAMESPACES="prod:prod-ns" run_kubetail my-pod --context prod -n team-c -d
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --context=prod --namespace team-c"
+}
+
+@test "uses the default namespace when the context given with --context does not exist" {
+	given_pods "my-pod web"
+	FAKE_CONFIG_NAMESPACE=team-a run_kubetail my-pod --context missing -d
+	assert_file_contains "${FAKE_KUBECTL_LOG}" "get pods --context=missing -n default"
+	refute_output_contains "cannot locate context"
+}
+
 @test "-n sets the namespace for all kubectl calls" {
 	given_pods "my-pod web"
 	FAKE_CONFIG_NAMESPACE=team-a run_kubetail my-pod -n team-c -f false

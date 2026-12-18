@@ -26,7 +26,9 @@ find_kubectl() {
 readonly PROGNAME=$(basename $0)
 
 calculate_default_namespace() {
-	local config_namespace=$(${KUBECTL_BIN} config view --minify --output 'jsonpath={..namespace}')
+	# The namespace of the context given with --context, or of the current one. kubectl's error for
+	# a context that doesn't exist is left out here, the kubectl calls that follow report it.
+	local config_namespace=$(${KUBECTL_BIN} config view --minify ${context:+--context=${context}} --output 'jsonpath={..namespace}' 2>/dev/null)
 	echo "${KUBETAIL_NAMESPACE:-${config_namespace:-default}}"
 }
 

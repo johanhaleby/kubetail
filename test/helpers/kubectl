@@ -9,7 +9,8 @@
 #   FAKE_SELECTOR_PODS      Space separated pod names returned when --selector is used
 #   FAKE_CONFIG_NAMESPACE   Namespace returned by "config view --minify"
 #   FAKE_CONTEXT_NAMESPACES Namespaces of other contexts, "<context>:<namespace> ...",
-#                           returned by "config view --minify --context=<context>"
+#                           returned by "config view --minify --context=<context>". A context
+#                           that isn't listed fails like kubectl does for an unknown context.
 #   FAKE_LOGS_DIR           Directory with "<pod>_<container>.log" files; when a file
 #                           is missing, "log from <pod>/<container>" is printed
 #   FAKE_CONTEXTS           Newline separated contexts for "config get-contexts"
@@ -53,8 +54,13 @@ case "$1 $2" in
 "config view")
 	if [ -n "$context" ]; then
 		for entry in ${FAKE_CONTEXT_NAMESPACES}; do
-			[ "${entry%%:*}" = "$context" ] && printf '%s' "${entry#*:}"
+			if [ "${entry%%:*}" = "$context" ]; then
+				printf '%s' "${entry#*:}"
+				exit 0
+			fi
 		done
+		echo "error: cannot locate context ${context}" >&2
+		exit 1
 	else
 		printf '%s' "${FAKE_CONFIG_NAMESPACE}"
 	fi
