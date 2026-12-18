@@ -92,7 +92,6 @@ setup() {
 }
 
 @test "--line-buffered false works together with --jq (#164)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/164"
 	given_pods "my-pod web"
 	given_logs my-pod web '{"message":"hello"}'
 	run_kubetail my-pod -b false -j .message -f false
