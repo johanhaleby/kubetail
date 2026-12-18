@@ -155,3 +155,17 @@ kubetail_without_ps() {
 	wait_until '[ -z "$(followers)" ]'
 	[ -z "$(pgrep -f "${FAKE_LOGS_DIR}" || true)" ]
 }
+
+@test "stops every process when the output of several streams is closed while SIGPIPE is ignored" {
+	mkdir -p "${BATS_TEST_TMPDIR}/logs"
+	seq 1 50 > "${BATS_TEST_TMPDIR}/logs/app-1_web.log"
+	seq 1 50 > "${BATS_TEST_TMPDIR}/logs/app-2_web.log"
+	given_pods "app-1 web" "app-2 web"
+	export FAKE_LOGS_DIR="${BATS_TEST_TMPDIR}/logs" FAKE_LINE_DELAY=0.05
+	local i
+	for i in 1 2 3 4 5; do
+		run perl -e '$SIG{PIPE} = "IGNORE"; exec @ARGV' "${HELPERS}/run-isolated" 10 bash -c '"$1" app | head -4' _ "${KUBETAIL}"
+		[ "$status" -eq 0 ]
+		wait_until '[ -z "$(followers)" ] && [ -z "$(pgrep -f "${FAKE_LOGS_DIR}" || true)" ]'
+	done
+}

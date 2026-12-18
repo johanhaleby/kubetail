@@ -385,17 +385,22 @@ errors() {
 @test "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0" {
 	given_pods "app-1 web"
 	local value
-	for value in 0 abc -1 ""; do
-		KUBETAIL_WATCH_INTERVAL="${value}" run_kubetail app -d
-		if [ -z "${value}" ]; then
-			assert_finished
-		else
-			[ "$status" -eq 1 ]
-			assert_output_contains "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0"
-		fi
+	for value in 0 abc -1; do
+		KUBETAIL_WATCH_INTERVAL="${value}" KUBETAIL_TIMEOUT=5 run_kubetail app
+		[ "$status" -eq 1 ]
+		assert_output_contains "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0"
 	done
-	KUBETAIL_WATCH_INTERVAL=0.5 run_kubetail app -d
+	# Without watching it isn't used
+	KUBETAIL_WATCH_INTERVAL=abc run_kubetail app -d
 	assert_finished
+	KUBETAIL_WATCH_INTERVAL=abc run_kubetail -h
+	assert_finished
+}
+
+@test "names the container it waits for with -c" {
+	given_pods "app-1 web"
+	start_kubetail app -c sidecar
+	wait_until 'grep -q "Waiting for container sidecar in pods matching app" "${KUBETAIL_ERRORS}"'
 }
 
 # The state letters of the processes that kubetail started, such as "S" or "T" for stopped

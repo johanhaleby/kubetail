@@ -53,10 +53,6 @@ default_show_color_index="${KUBETAIL_SHOW_COLOR_INDEX:-false}"
 default_watch="${KUBETAIL_WATCH:-true}"
 # How often watching looks for new pods, in seconds
 watch_interval="${KUBETAIL_WATCH_INTERVAL:-2}"
-if ! [[ "${watch_interval}" =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v interval="${watch_interval}" 'BEGIN { exit !(interval > 0) }'; then
-	echo "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0, not '${watch_interval}'" >&2
-	exit 1
-fi
 
 follow="${default_follow}"
 prefix="${default_prefix}"
@@ -371,6 +367,12 @@ fi
 if [ "${follow}" == "false" ] || [ "${previous}" == "true" ] || [ "${dryrun}" == "true" ]; then
 	watch="false"
 fi
+if [ "${watch}" == "true" ]; then
+	if ! [[ "${watch_interval}" =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v interval="${watch_interval}" 'BEGIN { exit !(interval > 0) }'; then
+		echo "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0, not '${watch_interval}'" >&2
+		exit 1
+	fi
+fi
 
 # Without --since or --tail, the last lines of each container are shown, so that a pod that has been
 # quiet for a while still shows what it last did
@@ -662,7 +664,7 @@ function kill_kubectl_processes {
 trap kill_kubectl_processes EXIT
 # On Ctrl+C kubetail stops its processes and then dies of SIGINT itself, so that a shell that runs
 # "kubetail ...; next" doesn't go on to "next". bash 3.2 would exit with 129 otherwise, when Ctrl+C
-# interrupts "wait".
+# interrupts "wait". With -b false, script reads Ctrl+C and Ctrl+Z as keys, so these traps don't run.
 trap 'trap - EXIT; kill_kubectl_processes; trap - INT; kill -INT $$' INT
 trap suspend_streams TSTP
 
@@ -682,11 +684,10 @@ if [ ${#pods_found[@]} -eq 0 ]; then
 		exit 1
 	fi
 	# Watching waits for the pods, for example when kubetail is started together with them
-	if [ ${#selector[@]} -gt 0 ]; then
-		echo "Waiting for pods matching ${selector[1]}" >&2
-	else
-		echo "Waiting for pods matching ${pod}" >&2
-	fi
+	waiting_for="pods matching ${pod}"
+	[ ${#selector[@]} -eq 0 ] || waiting_for="pods matching ${selector[1]}"
+	[ ${#containers[@]} -eq 0 ] || waiting_for="container $(join ", " "${containers[@]}") in ${waiting_for}"
+	echo "Waiting for ${waiting_for}" >&2
 	while [ ${#pods_found[@]} -eq 0 ]; do
 		sleep "${watch_interval}"
 		pods=$(list_pods)
@@ -823,7 +824,6 @@ function start_streams {
 function watch_streams {
 	start_streams
 	while true; do
-		# In the background, so that the trap runs at once
 		sleep "${watch_interval}" &
 		wait $!
 		# kubetail can be gone without having stopped this process group, for example when its
@@ -910,5 +910,9 @@ if [ "${line_buffered}" == "false" ]; then
 		SHELL="${BASH}" script -q -c "${streams_definitions}; ${command_to_run}" /dev/null
 	fi
 else
+	# A second SIGTERM, such as from a second stream whose output was closed, must not kill bash
+	# before its EXIT trap has stopped the processes. With -b false, bash would only run a TERM trap
+	# once script had stopped, so it has none there.
+	trap 'trap "" TERM; exit 143' TERM
 	eval "${command_to_run}"
 fi
