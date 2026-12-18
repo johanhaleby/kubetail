@@ -1,0 +1,6 @@
+Will tail 1 logs...
+(B[mapp-1(B[m
+(B[m[(B[m(B[mapp-1](B[m (B[m  indented \back slash(B[m
+(B[m[(B[m(B[mapp-1](B[m (B[mWARN disk almost full(B[m
+(B[m[(B[m(B[mapp-1](B[m (B[merror: $HOME `date`(B[m
+(B[m[(B[m(B[mapp-1](B[m (B[m{"msg":"INFO started"}(B[m

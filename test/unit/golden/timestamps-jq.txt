@@ -1,0 +1,10 @@
+Will tail 2 logs...
+[31mapp-1(B[m
+[32mapp-2(B[m
+[31m[(B[m[31mapp-1](B[m 2024-01-01T00:00:00.000000000Z   indented \back slash
+[31m[(B[m[31mapp-1](B[m 2024-01-01T00:00:00.000000000Z INFO started
+[31m[(B[m[31mapp-1](B[m 2024-01-01T00:00:00.000000000Z WARN disk almost full
+[31m[(B[m[31mapp-1](B[m 2024-01-01T00:00:00.000000000Z error: $HOME `date`
+[32m[(B[m[32mapp-2](B[m 2024-01-01T00:00:00.000000000Z ERROR failed
+[32m[(B[m[32mapp-2](B[m 2024-01-01T00:00:00.000000000Z SUCCESS done
+[32m[(B[m[32mapp-2](B[m 2024-01-01T00:00:00.000000000Z plain line

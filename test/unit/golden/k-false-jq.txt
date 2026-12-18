@@ -1,0 +1,10 @@
+Will tail 2 logs...
+app-1
+app-2
+[app-1]   indented \back slash
+[app-1] INFO started
+[app-1] WARN disk almost full
+[app-1] error: $HOME `date`
+[app-2] ERROR failed
+[app-2] SUCCESS done
+[app-2] plain line
