@@ -91,6 +91,67 @@ load ../helpers/common
 	assert_output_contains "Invalid colored output option: rainbow"
 }
 
+@test "accepts the search term between options" {
+	given_pods "app-1 web" "other-1 web"
+	run_kubetail -k false app -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "app-1"
+}
+
+@test "a true|false option given on its own is followed by the search term" {
+	given_pods "app-1 web" "other-1 web"
+	KUBETAIL_COLORED_OUTPUT=false run_kubetail -p app -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "app-1"
+}
+
+@test "every true|false option given on its own is followed by the search term" {
+	given_pods "app-1 web" "other-1 web"
+	for option in -P -b --timestamps; do
+		KUBETAIL_COLORED_OUTPUT=false run_kubetail "$option" app -d
+		assert_finished
+		assert_line "Will tail 1 logs..."
+		assert_line "app-1"
+	done
+}
+
+@test "-e followed by a word other than regex or substring leaves it as the search term" {
+	given_pods "app-1 web" "other-1 web"
+	KUBETAIL_COLORED_OUTPUT=false run_kubetail -e app -d
+	assert_finished
+	assert_line "Will tail 1 logs..."
+	assert_line "app-1"
+}
+
+@test "-b followed by a word other than true or false is an error" {
+	run_kubetail my-pod -b yes
+	[ "$status" -eq 1 ]
+	assert_output_contains "Unexpected argument 'yes'"
+}
+
+@test "rejects a second search term" {
+	given_pods "app-1 web" "other-1 web"
+	run_kubetail app other -d
+	[ "$status" -eq 1 ]
+	assert_output_contains "Unexpected argument 'other'. Use --help to see the valid options"
+}
+
+@test "an option value may start with a dash" {
+	given_pods "my-pod web"
+	run_kubetail my-pod -s -5m -f false
+	assert_finished
+	[[ "$(kubectl_logs_calls)" == *" --since=-5m "* ]]
+}
+
+@test "-l ignores a search term given after it" {
+	given_pods "app-1 web"
+	KUBETAIL_COLORED_OUTPUT=false FAKE_SELECTOR_PODS="app-1" run_kubetail -l app=web other -d
+	assert_finished
+	assert_line "app-1"
+}
+
 @test "stops parsing options after --" {
 	given_pods "my-pod app"
 	run_kubetail my-pod -d -- --not-an-option

@@ -61,10 +61,7 @@ skip_colors="${default_skip_colors}"
 tail="${default_tail}"
 show_color_index="${default_show_color_index}"
 
-if [[ ${1} != -* ]]
-then
-	pod="${1}"
-fi
+pod=""
 containers=()
 selector=()
 regex='substring'
@@ -128,9 +125,21 @@ examples:
 	echo "$usage"
 }
 
+# A true|false option takes the next argument as its value only when it is true, false or empty,
+# so that the option can also be given on its own, followed by another option or the search term.
+is_boolean_value() {
+	[ "$1" = "true" ] || [ "$1" = "false" ] || [ -z "$1" ]
+}
+
 if [ "$#" -ne 0 ]; then
+	pod_given=false
 	while [ "$#" -gt 0 ]
 	do
+		# Options that take a value use the next argument, even when it starts with "-" (like --tail -1)
+		value="${2-}"
+		has_value=false
+		[ "$#" -gt 1 ] && has_value=true
+		value_used=false
 		case "$1" in
 		-h|--help)
 			print_usage
@@ -141,111 +150,145 @@ if [ "$#" -ne 0 ]; then
 			exit 0
 			;;
 		-c|--container)
-			containers+=("$2")
+			containers+=("$value")
+			value_used=true
 			;;
 		-e|--regex)
-			if [ "$2" = "substring" ]; then
-				regex="substring"
+			if [ "$value" = "substring" ] || [ "$value" = "regex" ]; then
+				regex="$value"
+				value_used=true
 			else
 				regex="regex"
 			fi
 			;;
 		-t|--context)
-			context="$2"
+			context="$value"
+			value_used=true
 			;;
 		-r|--cluster)
-			cluster="--cluster $2"
+			cluster="--cluster $value"
+			value_used=true
 			;;
 		-l|--selector)
-			selector=(--selector "$2")
-			pod=""
+			selector=(--selector "$value")
+			value_used=true
 			;;
 		-d|--dry-run)
 			dryrun=true
 			;;
 		-p|--previous)
-			if [ "$2" = "false" ]; then
+			if $has_value && is_boolean_value "$value"; then
+				value_used=true
+			else
+				value=""
+			fi
+			if [ "$value" = "false" ]; then
 				previous="false"
 			else
 				previous="true"
 			fi
 			;;
 		-s|--since)
-			if [ -z "$2" ]; then
+			if [ -z "$value" ]; then
 				since="${default_since}"
 			else
-				since="$2"
+				since="$value"
 			fi
+			value_used=true
 			;;
 		-n|--namespace)
-			if [ -z "$2" ]; then
-				# using namespace from context
-				:
-			else
-				namespace_arg="--namespace $2"
+			if [ -n "$value" ]; then
+				namespace_arg="--namespace $value"
 			fi
+			# An empty value uses the namespace of the context
+			value_used=true
 			;;
 		-f|--follow)
-			if [ "$2" = "false" ]; then
+			if $has_value && is_boolean_value "$value"; then
+				value_used=true
+			else
+				value=""
+			fi
+			if [ "$value" = "false" ]; then
 				follow="false"
 			else
 				follow="true"
 			fi
 			;;
 		-P|--prefix)
-			if [ "$2" = "false" ]; then
+			if $has_value && is_boolean_value "$value"; then
+				value_used=true
+			else
+				value=""
+			fi
+			if [ "$value" = "false" ]; then
 				prefix="false"
 			else
 				prefix="true"
 			fi
 			;;
 		-b|--line-buffered)
-			if [ "$2" = "false" ]; then
-				line_buffered="false"
+			if $has_value && is_boolean_value "$value"; then
+				line_buffered="$value"
+				value_used=true
 			else
-				line_buffered="$2"
+				line_buffered="true"
 			fi
 			;;
 		-k|--colored-output)
-			if [ -z "$2" ]; then
+			if [ -z "$value" ]; then
 				colored_output="${default_colored_output}"
 			else
-				colored_output="$2"
+				colored_output="$value"
 			fi
+			value_used=true
 			;;
 		-j|--jq)
-			if [ -z "$2" ]; then
+			if [ -z "$value" ]; then
 				jq_selector="${default_jq_selector}"
 			else
-				jq_selector="$2"
+				jq_selector="$value"
 			fi
+			value_used=true
 			;;
 		-z|--skip-colors)
-			if [ -z "$2" ]; then
+			if [ -z "$value" ]; then
 				skip_colors="${default_skip_colors}"
 			else
-				skip_colors="$2"
+				skip_colors="$value"
 			fi
+			value_used=true
 			;;
 		--timestamps)
-			if [ "$2" = "false" ]; then
-					timestamps="$1=$2"
+			if $has_value && is_boolean_value "$value"; then
+				value_used=true
 			else
-					timestamps="$1"
+				value=""
+			fi
+			if [ "$value" = "false" ]; then
+				timestamps="--timestamps=false"
+			else
+				timestamps="--timestamps"
 			fi
 			;;
 		--tail)
-			if [ -z "$2" ]; then
-					tail="${default_tail}"
+			if [ -z "$value" ]; then
+				tail="${default_tail}"
 			else
-					tail="$2"
+				tail="$value"
 			fi
+			value_used=true
 			;;
 		-i|--show-color-index)
-			if [ -z "$2" ]; then
-					show_color_index="${default_show_color_index}"
+			if $has_value && is_boolean_value "$value"; then
+				value_used=true
 			else
-					show_color_index="$2"
+				value="true"
+			fi
+			if [ -z "$value" ]; then
+				show_color_index="${default_show_color_index}"
+			else
+				show_color_index="$value"
 			fi
 			;;
 		--)
@@ -255,11 +298,24 @@ if [ "$#" -ne 0 ]; then
 			echo "Invalid option '$1'. Use --help to see the valid options" >&2
 			exit 1
 			;;
-		# an option argument, continue
-		*) ;;
+		*)
+			if $pod_given; then
+				echo "Unexpected argument '$1'. Use --help to see the valid options" >&2
+				exit 1
+			fi
+			pod="$1"
+			pod_given=true
+			;;
 		esac
 		shift
+		if $value_used && $has_value; then
+			shift
+		fi
 	done
+	# A label selector is used instead of the search term, wherever the two are given
+	if [ ${#selector[@]} -gt 0 ]; then
+		pod=""
+	fi
 else
 	print_usage
 	exit 1
