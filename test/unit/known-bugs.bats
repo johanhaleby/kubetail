@@ -69,7 +69,6 @@ setup() {
 }
 
 @test "--cluster is used when looking up the containers of the pods (#162)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/162"
 	given_pods "my-pod web"
 	run_kubetail my-pod -r my-cluster -d
 	[ "$(grep -c -- '--cluster my-cluster' "${FAKE_KUBECTL_LOG}")" -eq 2 ]
