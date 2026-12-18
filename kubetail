@@ -55,7 +55,14 @@ follow="${default_follow}"
 prefix="${default_prefix}"
 line_buffered="${default_line_buffered}"
 colored_output="${default_colored_output}"
-timestamps="${default_timestamps}"
+# KUBETAIL_TIMESTAMPS takes the same values as --timestamps
+if [ -z "${default_timestamps}" ]; then
+	timestamps=""
+elif [ "${default_timestamps}" = "false" ]; then
+	timestamps="--timestamps=false"
+else
+	timestamps="--timestamps"
+fi
 jq_selector="${default_jq_selector}"
 skip_colors="${default_skip_colors}"
 tail="${default_tail}"
@@ -509,7 +516,14 @@ for pod in ${matching_pods[@]}; do
 		if [ "z" == "z$jq_selector" ]; then
 			logs_commands+=("${kubectl_cmd} ${timestamps} | ${colorify_lines_cmd}");
 		else
-			logs_commands+=("${kubectl_cmd} | jq --unbuffered -r -R --stream '. as \$line | try (fromjson | $jq_selector) catch \$line' | ${colorify_lines_cmd}");
+			if [ "${timestamps}" = "--timestamps" ]; then
+				# Each line starts with the timestamp from kubectl, so jq parses the rest of the line and
+				# puts the timestamp back in front of the result
+				jq_program="capture(\"^(?<ts>[^ ]+) (?<msg>.*)\$\") as \$p | (\$p.msg | fromjson | ${jq_selector}) as \$v | \$p.ts + \" \" + (\$v | if type == \"string\" then . else tojson end)"
+			else
+				jq_program="fromjson | ${jq_selector}"
+			fi
+			logs_commands+=("${kubectl_cmd} ${timestamps} | jq --unbuffered -r -R --stream '. as \$line | try (${jq_program}) catch \$line' | ${colorify_lines_cmd}");
 		fi
 
 		# There are only 11 usable colors
