@@ -53,3 +53,22 @@ spec:
     - name: logger
       image: busybox:1.36
       command: ["sh", "-c", "i=0; while true; do echo \"{\\\"level\\\":\\\"info\\\",\\\"message\\\":\\\"json line $i\\\"}\"; echo \"plain line $i\"; i=$((i+1)); sleep 1; done"]
+---
+# Stays pending: its init container keeps running, so its main container waits (#115)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: slow-init
+  namespace: kubetail-it
+  labels:
+    app: slow
+spec:
+  terminationGracePeriodSeconds: 0
+  initContainers:
+    - name: wait-step
+      image: busybox:1.36
+      command: ["sh", "-c", "i=0; while true; do echo \"wait-step line $i\"; i=$((i+1)); sleep 1; done"]
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["sh", "-c", "echo app started; sleep 3600"]

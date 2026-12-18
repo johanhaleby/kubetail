@@ -12,7 +12,21 @@ NAMESPACE=kubetail-it
 setup_file() {
 	[ "${KUBETAIL_INTEGRATION}" = "1" ] || return 0
 	kubectl apply -f "${BATS_TEST_DIRNAME}/pods.yaml"
-	kubectl wait --namespace "${NAMESPACE}" --for=condition=Ready pod --all --timeout=180s
+	kubectl wait --namespace "${NAMESPACE}" --for=condition=Ready pod --selector 'app!=slow' --timeout=180s
+	# slow-init never gets ready, so wait until its init container runs
+	local i
+	for i in $(seq 1 90); do
+		[ -n "$(kubectl get pod slow-init --namespace "${NAMESPACE}" --output=jsonpath='{.status.initContainerStatuses[0].state.running.startedAt}')" ] && break
+		sleep 2
+	done
+	# An ephemeral container, as kubectl debug adds them. A pod that an earlier run left has it already.
+	[ -n "$(kubectl get pod multi-container --namespace "${NAMESPACE}" --output=jsonpath='{.spec.ephemeralContainers[*].name}')" ] ||
+		kubectl debug multi-container --namespace "${NAMESPACE}" --image=busybox:1.36 --container=debugger -- \
+		sh -c 'i=0; while true; do echo "debugger line $i"; i=$((i+1)); sleep 1; done'
+	for i in $(seq 1 60); do
+		[ -n "$(kubectl get pod multi-container --namespace "${NAMESPACE}" --output=jsonpath='{.status.ephemeralContainerStatuses[0].state.running.startedAt}')" ] && break
+		sleep 2
+	done
 	# Make sure that every container has written a few lines
 	sleep 3
 }
@@ -64,6 +78,50 @@ refute_output_contains() {
 # Number of output lines that start with the given text
 count_lines_starting_with() {
 	printf '%s\n' "${lines[@]}" | grep -cF -- "$1" || true
+}
+
+# The template kubetail finds the pods with, as it is in kubetail
+pods_template() {
+	eval "$(sed -n '/^container_status_template=/p; /^pods_template=/p' "${KUBETAIL}")"
+	printf '%s' "${pods_template}"
+}
+
+@test "the pods template prints the phase, containers and container statuses of each pod" {
+	run kubectl get pods --namespace "${NAMESPACE}" --output=jsonpath="$(pods_template)"
+	[ "$status" -eq 0 ]
+	# Shown in the test output, so that the format can be checked against a real cluster
+	printf '# %s\n' "${lines[@]}" >&3
+	local tab=$'\t' multi pending
+	multi=$(printf '%s\n' "${lines[@]}" | grep "^multi-container${tab}")
+	pending=$(printf '%s\n' "${lines[@]}" | grep "^slow-init${tab}")
+	[[ "$multi" == "multi-container${tab}Running${tab}web sidecar init-step ${tab}"* ]]
+	[[ "$multi" =~ web\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
+	[[ "$multi" =~ init-step\|[a-z0-9.-]+://[0-9a-f]+\|\|\|Completed ]]
+	[[ "$multi" =~ debugger\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
+	[[ "$multi" == *"${tab}debugger " ]]
+	[[ "$pending" == "slow-init${tab}Pending${tab}app wait-step ${tab}"* ]]
+	[[ "$pending" =~ app\|\|\|PodInitializing\| ]]
+	[[ "$pending" =~ wait-step\|[a-z0-9.-]+://[0-9a-f]+\|[0-9TZ:-]+\|\| ]]
+}
+
+@test "-c tails an ephemeral container" {
+	run_kubetail multi-container -c debugger -f false --since 1h
+	assert_finished
+	assert_output_contains "[multi-container] debugger line 0"
+}
+
+@test "tails only the started containers of a pending pod" {
+	run_kubetail slow-init -f false --since 1h
+	assert_finished
+	assert_output_contains "Will tail 1 logs..."
+	assert_output_contains "[slow-init] wait-step line 0"
+	refute_output_contains "Error"
+}
+
+@test "tails the running init container of a pending pod (#115)" {
+	run_kubetail slow-init -c wait-step -f false --since 1h
+	assert_finished
+	assert_output_contains "[slow-init] wait-step line 0"
 }
 
 @test "dry run lists all containers of the matching pods, including init containers" {

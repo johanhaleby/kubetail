@@ -5,7 +5,12 @@
 # the arguments separated by a single space.
 #
 # Behaviour is driven by these environment variables:
-#   FAKE_PODS_FILE          File with one pod per line: "<pod-name> <container>..."
+#   FAKE_PODS_FILE          File with one pod per line: "<pod-name> [phase=<phase>] <container>...",
+#                           where each container is "<name>[:<containerID>[:<state>]]". The phase
+#                           defaults to Running, the containerID to <pod>-<name>-1 and the state to
+#                           running. The state is running, waiting, terminated or none, for a
+#                           container that has no status yet. A name that starts with "+" is an
+#                           ephemeral container. The file can change during a test.
 #   FAKE_SELECTOR_PODS      Space separated pod names returned when --selector is used
 #   FAKE_CONFIG_NAMESPACE   Namespace returned by "config view --minify"
 #   FAKE_CONTEXT_NAMESPACES Namespaces of other contexts, "<context>:<namespace> ...",
@@ -25,6 +30,40 @@ printf '%s\n' "$*" >> "${FAKE_KUBECTL_LOG:-/dev/null}"
 pod_names() {
 	[ -f "${FAKE_PODS_FILE}" ] || return 0
 	cut -d ' ' -f1 "${FAKE_PODS_FILE}"
+}
+
+# Prints pod $1 with the containers $2... as kubetail's pods_template does
+print_pod() {
+	local name="$1" phase=Running specs="" statuses="" ephemeral="" token container id state
+	shift
+	for token in "$@"; do
+		case "$token" in
+		phase=*) phase="${token#phase=}"; continue ;;
+		esac
+		container="${token%%:*}"
+		id="${name}-${container}-1"
+		state=running
+		if [[ "$token" == *:* ]]; then
+			id="${token#*:}"
+			if [[ "$id" == *:* ]]; then
+				state="${id#*:}"
+				id="${id%%:*}"
+			fi
+		fi
+		if [[ "${container}" == +* ]]; then
+			container="${container#+}"
+			[[ "$token" == *:* ]] || id="${name}-${container}-1"
+			ephemeral+="${container} "
+		else
+			specs+="${container} "
+		fi
+		case "$state" in
+		running) statuses+="${container}|${id}|2024-01-01T00:00:00Z|| " ;;
+		waiting) statuses+="${container}|${id}||ContainerCreating| " ;;
+		terminated) statuses+="${container}|${id}|||Completed " ;;
+		esac
+	done
+	printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$phase" "$specs" "$statuses" "$ephemeral"
 }
 
 has_arg() {
@@ -76,18 +115,20 @@ case "$1 $2" in
 	printf '%s\n' ${FAKE_NAMESPACES}
 	;;
 "get pods")
-	if [[ "$*" == *"{range .items[*]}{.metadata.name} {.spec['containers', 'initContainers'][*].name}"* ]]; then
-		# Real kubectl prints the "\n" in this template literally, kubetail expands it with "echo -e"
+	if [[ "$*" == *'{.metadata.name}{"\t"}{.status.phase}'* ]]; then
+		# The template kubetail finds the pods and containers with
 		[ -f "${FAKE_PODS_FILE}" ] || exit 0
-		while IFS= read -r line; do
-			[ -n "$line" ] && printf '%s \\n' "$line"
+		while read -r name tokens; do
+			[ -n "$name" ] || continue
+			if has_arg --selector "$@" && [[ " ${FAKE_SELECTOR_PODS} " != *" ${name} "* ]]; then
+				continue
+			fi
+			if has_arg '--field-selector=status.phase!=Failed,status.phase!=Succeeded' "$@" &&
+				[[ " ${tokens} " == *" phase=Failed "* || " ${tokens} " == *" phase=Succeeded "* ]]; then
+				continue
+			fi
+			print_pod "$name" ${tokens}
 		done < "${FAKE_PODS_FILE}"
-	elif [[ "$*" == *"--output=jsonpath={.items[*].metadata.name}"* ]]; then
-		if has_arg --selector "$@"; then
-			printf '%s' "${FAKE_SELECTOR_PODS}"
-		else
-			pod_names | tr '\n' ' '
-		fi
 	elif [[ "$*" == *"{range .items[*].metadata.name}"* ]]; then
 		# Used by the bash completion script
 		pod_names
