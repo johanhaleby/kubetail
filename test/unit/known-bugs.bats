@@ -49,7 +49,6 @@ setup() {
 }
 
 @test "accepts the search term after the options (#159)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/159"
 	given_pods "app-1 web" "other-1 web"
 	run_kubetail -n default app -d
 	assert_line "Will tail 1 logs..."
@@ -57,7 +56,6 @@ setup() {
 }
 
 @test "accepts a negative value for --tail (#160)" {
-	skip "https://github.com/johanhaleby/kubetail/issues/160"
 	given_pods "my-pod web"
 	run_kubetail my-pod --tail -1 -f false
 	assert_finished

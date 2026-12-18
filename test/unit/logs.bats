@@ -41,8 +41,15 @@ logs_call() {
 	[[ "$(logs_call --follow false)" == *" -f=false "* ]]
 }
 
-@test "-f with any value other than false follows" {
-	[[ "$(KUBETAIL_TIMEOUT=2 logs_call -f yes)" == *" -f=true "* ]]
+@test "-f without a value follows" {
+	[[ "$(KUBETAIL_TIMEOUT=2 logs_call -p false -f)" == *" -f=true "* ]]
+}
+
+@test "-f followed by a word other than true or false is an error" {
+	run_kubetail my-pod -f yes
+	[ "$status" -eq 1 ]
+	assert_output_contains "Unexpected argument 'yes'"
+	[ -z "$(kubectl_logs_calls)" ]
 }
 
 @test "KUBETAIL_FOLLOW=false turns off following" {

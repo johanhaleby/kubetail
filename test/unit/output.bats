@@ -196,6 +196,18 @@ e() { reset_color; }
 	assert_line "3:$(c 3)p2$(e)"
 }
 
+@test "-i on its own shows the color index" {
+	run_kubetail app -k pod -i -d
+	assert_finished
+	assert_output_contains "1:"
+}
+
+@test "an empty -i keeps the default" {
+	run_kubetail app -k pod -i "" -d
+	assert_finished
+	refute_output_contains "1:"
+}
+
 @test "-i true shows no index when colors are turned off" {
 	run_kubetail app -k false -i true -f false
 	assert_line "[app-1] log from app-1/web"
