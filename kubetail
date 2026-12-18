@@ -529,6 +529,13 @@ for pod in ${matching_pods[@]}; do
 	done
 done
 
+# Prints line $1 through tail, as kubetail always has. A long line then reaches the output in fewer
+# pieces than with echo, so the lines of other streams that write at the same time get inside it less
+# often (#181). printf, unlike echo, prints a line such as "-n" as it is.
+function print_line {
+	printf '%s\n' "$1" | tail -n +1
+}
+
 # Prints each line read from stdin with the prefix $1, in the color $2 when the color mode asks for it
 function colorize {
 	local prefix_line="$1" color_start="$2"
@@ -537,27 +544,27 @@ function colorize {
 		while read -r; do
 			if echo "$REPLY" | grep -qE '\b(INFO|info)\b'; then
 				# INFO: plain white (default terminal color) for log content
-				echo "${prefix_line}$REPLY"
+				print_line "${prefix_line}$REPLY"
 			elif echo "$REPLY" | grep -qE '\b(WARN|warn|WARNING|warning)\b'; then
 				# WARN: dark yellow for log content
-				echo "${prefix_line}$(tput setaf 3)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 3)$REPLY$(tput sgr0)"
 			elif echo "$REPLY" | grep -qE '\b(ERROR|error|ERR|err)\b'; then
 				# ERROR: dark red for log content
-				echo "${prefix_line}$(tput setaf 1)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 1)$REPLY$(tput sgr0)"
 			elif echo "$REPLY" | grep -qE '\b(SUCCESS|success)\b'; then
 				# SUCCESS: dark green for log content
-				echo "${prefix_line}$(tput setaf 2)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 2)$REPLY$(tput sgr0)"
 			else
-				echo "${prefix_line}$REPLY"
+				print_line "${prefix_line}$REPLY"
 			fi
 		done
 	elif [ "${colored_output}" == "false" ] || [ "${colored_output}" == "pod" ]; then
 		while read -r; do
-			echo "${prefix_line}$REPLY"
+			print_line "${prefix_line}$REPLY"
 		done
 	else
 		while read -r; do
-			echo "${prefix_line}${color_start}$REPLY${color_end}"
+			print_line "${prefix_line}${color_start}$REPLY${color_end}"
 		done
 	fi
 }
@@ -622,7 +629,7 @@ if [ "${line_buffered}" == "false" ]; then
 	# script runs the command in a terminal, so that the programs in the streams don't buffer their
 	# output. bash under script gets the functions and variables the streams use, which declare
 	# quotes itself, and the shell in $SHELL doesn't have to understand bash syntax.
-	streams_definitions="$(declare -f colorize stream_logs run_streams); $(declare -p KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end stream_pods stream_containers stream_prefixes stream_colors 2>/dev/null)"
+	streams_definitions="$(declare -f print_line colorize stream_logs run_streams); $(declare -p KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end stream_pods stream_containers stream_prefixes stream_colors 2>/dev/null)"
 	distro="$(uname)"
 	if [[ "$distro" == "Darwin" || "$distro" == "FreeBSD" ]]; then
 		script -q /dev/null "${BASH}" -c "${streams_definitions}; ${command_to_run}"

@@ -373,3 +373,11 @@ e() { reset_color; }
 	assert_finished
 	assert_line "[app-1] log from app-1/web"
 }
+
+@test "prints a log line that looks like an echo option as it is" {
+	given_logs app-1 web "-n" "-e"
+	run_kubetail app-1 -k false -P false -f false
+	assert_finished
+	assert_line "-n"
+	assert_line "-e"
+}
