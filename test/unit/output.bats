@@ -381,3 +381,29 @@ e() { reset_color; }
 	assert_line "-n"
 	assert_line "-e"
 }
+
+@test "-b false hands bash every function that the streams call" {
+	local listed defined name body called
+	listed=" $(sed -n 's/^streams_functions="\(.*\)"$/\1/p' "${KUBETAIL}") "
+	[ "${listed}" != "  " ]
+	defined=$(sed -n 's/^function \([a-z_]*\).*/\1/p' "${KUBETAIL}")
+	for name in ${listed}; do
+		body=$(awk -v name="${name}" '$0 ~ "^function " name " " { found = 1; next } found && /^}/ { exit } found && !/^[[:space:]]*#/' "${KUBETAIL}")
+		[ -n "${body}" ] || { echo "no function ${name}" >&2; return 1; }
+		for called in ${defined}; do
+			if [[ "${listed}" != *" ${called} "* ]] && grep -qw -- "${called}" <<< "${body}"; then
+				echo "${name} calls ${called}, which streams_functions doesn't list" >&2
+				return 1
+			fi
+		done
+	done
+}
+
+@test "-b false hands bash only variables that kubetail sets" {
+	local listed name
+	listed=$(sed -n 's/^streams_variables="\(.*\)"$/\1/p' "${KUBETAIL}")
+	[ -n "${listed}" ]
+	for name in ${listed}; do
+		grep -qE "(^|[[:space:](])${name}(\+?=|\[)" "${KUBETAIL}" || { echo "kubetail never sets ${name}" >&2; return 1; }
+	done
+}

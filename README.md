@@ -140,6 +140,15 @@ Supply `-h` for help and additional options:
 
 	$ kubetail -h
 
+## Watching
+
+While kubetail follows the logs, it looks for new pods and containers every 2 seconds and tails them too, with their whole log. That covers pods that a deployment rolls out, a scaled-up replica set or a job that starts later. A later stream is announced on stderr as `+ <pod> <container>`, so it doesn't mix with the log lines on stdout. When no pod matches at the start, kubetail waits for one, and shows the whole log of the pods that come:
+
+	$ kubetail app2
+	Waiting for pods matching app2
+
+Since more pods can come, kubetail keeps running until you press Ctrl+C. Turn watching off with `-w false` or `KUBETAIL_WATCH=false`. Then kubetail tails the pods that match when it starts, exits with 1 when none does, and stops once all of its streams have ended. Watching is also off with `-f false`, `-p` and `-d`.
+
 ## Colors
 
 By using the `-k` argument you can specify how kubetail makes use of colors (only applicable when tailing multiple pods).
@@ -180,6 +189,8 @@ kubetail can take default option values from environment variables matching the 
     KUBETAIL_SKIP_COLORS
     KUBETAIL_TAIL
     KUBETAIL_SHOW_COLOR_INDEX
+    KUBETAIL_WATCH
+    KUBETAIL_WATCH_INTERVAL (seconds between the looks for new pods, 2 by default)
 
 ## Development
 

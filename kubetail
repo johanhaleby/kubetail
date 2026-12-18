@@ -28,7 +28,7 @@ readonly PROGNAME=$(basename $0)
 calculate_default_namespace() {
 	# The namespace of the context given with --context, or of the current one. kubectl's error for
 	# a context that doesn't exist is left out here, the kubectl calls that follow report it.
-	local config_namespace=$(${KUBECTL_BIN} config view --minify ${context:+--context=${context}} --output 'jsonpath={..namespace}' 2>/dev/null)
+	local config_namespace=$(${KUBECTL_BIN} config view --minify ${context:+"--context=${context}"} --output 'jsonpath={..namespace}' 2>/dev/null)
 	echo "${KUBETAIL_NAMESPACE:-${config_namespace:-default}}"
 }
 
@@ -50,6 +50,9 @@ default_jq_selector="${KUBETAIL_JQ_SELECTOR:-}"
 default_skip_colors="${KUBETAIL_SKIP_COLORS:-7,8}"
 default_tail="${KUBETAIL_TAIL:-}"
 default_show_color_index="${KUBETAIL_SHOW_COLOR_INDEX:-false}"
+default_watch="${KUBETAIL_WATCH:-true}"
+# How often watching looks for new pods, in seconds
+watch_interval="${KUBETAIL_WATCH_INTERVAL:-2}"
 
 follow="${default_follow}"
 prefix="${default_prefix}"
@@ -67,6 +70,7 @@ jq_selector="${default_jq_selector}"
 skip_colors="${default_skip_colors}"
 tail="${default_tail}"
 show_color_index="${default_show_color_index}"
+watch="${default_watch}"
 
 pod=""
 containers=()
@@ -89,7 +93,7 @@ print_usage() {
 	[ -z "${default_since}" ] || since_default="Defaults to ${default_since}."
 	local tail_default="Defaults to 10 when --since isn't given either."
 	[ -z "${default_tail}" ] || tail_default="Defaults to ${default_tail}."
-	local usage="${PROGNAME} <search term> [-h] [-c] [-n] [-t] [-l] [-f] [-d] [-P] [-p] [-s] [-b] [-e] [-j] [-k] [-z] [-v] [-r] [-i] -- tail multiple Kubernetes pod logs at the same time
+	local usage="${PROGNAME} <search term> [-h] [-c] [-n] [-t] [-l] [-f] [-d] [-P] [-p] [-s] [-b] [-e] [-j] [-k] [-z] [-v] [-r] [-i] [-w] -- tail multiple Kubernetes pod logs at the same time
 
 where:
     -h, --help              Show this help text.
@@ -99,6 +103,8 @@ where:
     -l, --selector          Label selector. If used the pod name is ignored.
     -n, --namespace         The Kubernetes namespace where the pods are located. Defaults to ${namespace_default}.
     -f, --follow            Specify if the logs should be streamed. (true|false) Defaults to ${default_follow}.
+    -w, --watch             Keep looking for new pods and containers while following, and tail them too. (true|false)
+                            Defaults to ${default_watch}. Off with --follow false, --previous and --dry-run.
     -d, --dry-run           Print the names of the matched pods and containers, then exit.
     -P, --prefix            Specify if add the pod name prefix before each line. (true|false) Defaults to ${default_prefix}.
     -p, --previous          Return logs for the previous instances of the pods, if available. (true|false) Defaults to ${default_previous}.
@@ -226,6 +232,18 @@ if [ "$#" -ne 0 ]; then
 				follow="true"
 			fi
 			;;
+		-w|--watch)
+			if $has_value && is_boolean_value "$value"; then
+				value_used=true
+			else
+				value=""
+			fi
+			if [ "$value" = "false" ]; then
+				watch="false"
+			else
+				watch="true"
+			fi
+			;;
 		-P|--prefix)
 			if $has_value && is_boolean_value "$value"; then
 				value_used=true
@@ -337,8 +355,30 @@ if ! find_kubectl; then
 	exit 1
 fi
 
+# Every kubectl call uses the context that is current when kubetail starts, so that switching contexts
+# while it watches doesn't add pods from another cluster to the streams. Without a current context,
+# such as inside a pod, kubectl picks as before.
+if [ -z "${context}" ]; then
+	context=$(${KUBECTL_BIN} config current-context 2>/dev/null) || context=""
+fi
+
 if [ -z "${namespace_arg}" ]; then
 	namespace_arg="-n $(calculate_default_namespace)"
+fi
+
+# Watching starts streams for pods that come later, which only makes sense while following the
+# current logs. KUBETAIL_WATCH takes the same values as --watch.
+if [ "${watch}" != "false" ]; then
+	watch="true"
+fi
+if [ "${follow}" == "false" ] || [ "${previous}" == "true" ] || [ "${dryrun}" == "true" ]; then
+	watch="false"
+fi
+if [ "${watch}" == "true" ]; then
+	if ! [[ "${watch_interval}" =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v interval="${watch_interval}" 'BEGIN { exit !(interval > 0) }'; then
+		echo "KUBETAIL_WATCH_INTERVAL must be a number of seconds above 0, not '${watch_interval}'" >&2
+		exit 1
+	fi
 fi
 
 # Without --since or --tail, the last lines of each container are shown, so that a pod that has been
@@ -396,6 +436,12 @@ if [ "${regex}" == 'regex' ]; then
 	echo "Using regex '${pod}' to match pods"
 	grep_matcher='-E'
 fi
+# grep exits with 2 for a search term it can't use, which would otherwise look like no pod matching
+grep --color=never $grep_matcher "${pod}" < /dev/null > /dev/null 2>&1
+if [ $? -gt 1 ]; then
+	echo "'${pod}' is not a valid search term" >&2
+	exit 1
+fi
 
 # One line per pod, with tab separated fields: the pod name, its phase, the names of its containers
 # and init containers, for each container that has a status its
@@ -408,32 +454,34 @@ pods_template='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{rang
 
 # Prints the pods that can be tailed, in the format of pods_template, with only the containers that
 # have started, which are the ones that have a container ID. A pod is left out when none of its
-# containers has started, where ephemeral containers count only with -c. So a pending pod is tailed while its init container runs (#115), but not
-# while it can't be scheduled or its image can't be pulled. Pods that have failed, such as evicted
-# pods, or have succeeded, are left out (#131), by the server, and pods in phase Unknown here.
+# containers has started, where ephemeral containers count only with -c. So a pending pod is tailed
+# while its init container runs (#115), but not while it can't be scheduled or its image can't be
+# pulled. Pods that have failed, such as evicted pods, or have succeeded, are left out (#131), by
+# the server, and pods in phase Unknown here. Fails when kubectl fails.
 function list_pods {
-	${KUBECTL_BIN} get pods ${context:+--context=${context}} "${selector[@]}" ${namespace_arg} ${cluster} \
-		--field-selector=status.phase!=Failed,status.phase!=Succeeded --output=jsonpath="${pods_template}" |
-		awk -F '\t' -v OFS='\t' -v with_ephemeral="${#containers[@]}" '
-			function started_only(names,   n, i, list, kept) {
-				n = split(names, list, " ")
-				kept = ""
-				for (i = 1; i <= n; i++) if (list[i] in started) kept = kept list[i] " "
-				return kept
+	local listing
+	listing=$(${KUBECTL_BIN} get pods ${context:+"--context=${context}"} "${selector[@]}" ${namespace_arg} ${cluster} \
+		--field-selector=status.phase!=Failed,status.phase!=Succeeded --output=jsonpath="${pods_template}") || return 1
+	printf '%s\n' "${listing}" | awk -F '\t' -v OFS='\t' -v with_ephemeral="${#containers[@]}" '
+		function started_only(names,   n, i, list, kept) {
+			n = split(names, list, " ")
+			kept = ""
+			for (i = 1; i <= n; i++) if (list[i] in started) kept = kept list[i] " "
+			return kept
+		}
+		$2 != "Running" && $2 != "Pending" { next }
+		{
+			split("", started)
+			n = split($4, statuses, " ")
+			for (i = 1; i <= n; i++) {
+				split(statuses[i], status, "|")
+				if (status[2] != "") started[status[1]] = 1
 			}
-			$2 != "Running" && $2 != "Pending" { next }
-			{
-				split("", started)
-				n = split($4, statuses, " ")
-				for (i = 1; i <= n; i++) {
-					split(statuses[i], status, "|")
-					if (status[2] != "") started[status[1]] = 1
-				}
-				$3 = started_only($3)
-				$5 = started_only($5)
-				# Ephemeral containers are only tailed with -c
-				if ($3 != "" || (with_ephemeral > 0 && $5 != "")) print
-			}'
+			$3 = started_only($3)
+			$5 = started_only($5)
+			# Ephemeral containers are only tailed with -c
+			if ($3 != "" || (with_ephemeral > 0 && $5 != "")) print
+		}'
 }
 
 # Prints the containers and init containers of pod $1, one per line, from $pods. With -c, only the
@@ -453,45 +501,89 @@ function containers_of {
 	return 0
 }
 
-pods=$(list_pods)
-
-# The pods whose names match the input. If no input then all pods are matched.
-matching_pods=(`printf '%s\n' "${pods}" | cut -f1 | grep --color=never $grep_matcher "${pod}"`)
-
-if [ ${#matching_pods[@]} -eq 0 ]; then
-	echo "No pod exists that matches ${pod}"
-	exit 1
-fi
-
-# With -c, only the pods that have one of the given containers are tailed
-if [ ${#containers[@]} -gt 0 ]; then
-	pods_with_containers=()
-	for matching_pod in ${matching_pods[@]}; do
-		[ -n "$(containers_of "${matching_pod}")" ] && pods_with_containers+=("${matching_pod}")
+# Prints the pods in $pods whose names match the search term, one per line. With -c, only the pods
+# that have one of the given containers are printed.
+function pods_to_tail {
+	local name
+	for name in $(printf '%s\n' "${pods}" | cut -f1 | grep --color=never $grep_matcher "${pod}"); do
+		if [ ${#containers[@]} -eq 0 ] || [ -n "$(containers_of "${name}")" ]; then
+			echo "${name}"
+		fi
 	done
-	if [ ${#pods_with_containers[@]} -eq 0 ]; then
-		echo "No container matching $(join ", " "${containers[@]}") exists in the pods that match ${pod}"
-		exit 1
+}
+
+# Prints the color after color $1, after the 15 basic colors the first one again, and leaves out the
+# colors in $skip_colors. Fails when all of them are left out.
+function next_col {
+	local col="$1" tries
+	for tries in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+		col=$(( col % 15 + 1 ))
+		if ! [[ ${skip_colors} =~ (^|,)${col}($|,) ]]; then
+			echo "${col}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# Adds a stream for container $2 of pod $1, which has $3 containers to tail. With $4 "true" it is
+# the only stream, which isn't colored.
+function add_stream {
+	local pod="$1" container="$2" pod_containers_count="$3" single_stream="$4"
+	local color_start color_index_prefix="" display_name prefix_line
+	if [ "${colored_output}" == "false" ] || [ "${single_stream}" == "true" ] || ! color_index=$(next_col "${color_index}"); then
+		color_start=$(tput sgr0)
+	else
+		color_start=$(tput setaf "${color_index}")
+		if [ "${show_color_index}" == "true" ]; then
+			color_index_prefix="${color_index}:"
+		fi
 	fi
-	matching_pods=("${pods_with_containers[@]}")
-fi
-matching_pods_size=${#matching_pods[@]}
+
+	if [ "${pod_containers_count}" -eq 1 ]; then
+		display_name="${pod}"
+	else
+		display_name="${pod} ${container}"
+	fi
+
+	if [ "${prefix}" == "false" ]; then
+		prefix_line=""
+	elif [ "${colored_output}" == "false" ]; then
+		prefix_line="[${display_name}] "
+	else
+		prefix_line="${color_start}[${color_end}${color_index_prefix}${color_start}${display_name}]${color_end} "
+	fi
+
+	if [ "${colored_output}" == "false" ]; then
+		stream_display_names+=("${display_name}")
+	else
+		stream_display_names+=("${color_index_prefix}${color_start}${display_name}${color_end}")
+	fi
+	stream_pods+=("${pod}")
+	stream_containers+=("${container}")
+	stream_prefixes+=("${prefix_line}")
+	stream_colors+=("${color_start}")
+}
+
+# Succeeds if there is a stream for container $2 of pod $1
+function has_stream {
+	local i
+	for i in "${!stream_pods[@]}"; do
+		if [ "${stream_pods[$i]}" == "$1" ] && [ "${stream_containers[$i]}" == "$2" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
 
 color_end=$(tput sgr0)
-
-# Wrap all pod names in the "kubectl logs <name> -f=true/false" command
-display_names_preview=()
+# The streams, one entry per container in each of these
+stream_display_names=()
 stream_pods=()
 stream_containers=()
 stream_prefixes=()
 stream_colors=()
-i=0
 color_index=0
-
-function next_col {
-	potential_col=$(($1+1))
-	[[ $skip_colors =~ (^|,)$potential_col($|,) ]] && echo `next_col $potential_col` || echo $potential_col
-}
 
 # Allows for more colors, this is useful if one tails a lot pods
 if [ ${colored_output} != "false" ]; then
@@ -499,7 +591,7 @@ if [ ${colored_output} != "false" ]; then
 fi
 
 # Prints the processes started by process $1, each one before the processes it started, from
-# $processes, which holds the "pid ppid" pairs from ps
+# $processes, which holds "pid ppid pgid" from ps
 function descendants {
 	awk -v root="$1" '
 		{ children[$2] = children[$2] " " $1 }
@@ -514,6 +606,40 @@ function descendants {
 		}' <<< "${processes}"
 }
 
+# Prints the process groups that the processes $1 lead, from $processes
+function groups_of {
+	awk -v pids=" $(echo $1) " '$1 == $3 && index(pids, " " $1 " ") { print $1 }' <<< "${processes}"
+}
+
+# Sends signal $1 to the process groups of their own that kubetail's processes run in, which is
+# where the watching runs, together with its streams
+function signal_stream_groups {
+	local group
+	processes=$(ps -A -o pid= -o ppid= -o pgid= 2>/dev/null) || return 0
+	for group in $(groups_of "$(descendants $$)"); do
+		kill "-$1" -- "-${group}" 2>/dev/null
+	done
+}
+
+# On Ctrl+Z the terminal stops kubetail's process group, but not the group that watches. So kubetail
+# stops that group, then itself, and once fg resumes kubetail, it resumes that group too.
+function suspend_streams {
+	signal_stream_groups STOP
+	kill -STOP $$
+	signal_stream_groups CONT
+}
+
+# Waits for the shell $1 that runs the streams. A trap, such as Ctrl+Z's, ends "wait" early, so it
+# waits again while the shell runs.
+function wait_for_streams {
+	local status
+	while true; do
+		wait "$1"
+		status=$?
+		kill -0 "$1" 2>/dev/null || return "${status}"
+	done
+}
+
 # Function that kills all kubectl processes that are started by kubetail in the background
 function kill_kubectl_processes {
 	# A second Ctrl+C must not stop kubetail before it has stopped its processes, since the kubectl
@@ -522,12 +648,17 @@ function kill_kubectl_processes {
 	# Only the processes kubetail started are stopped, not the rest of its process group, which
 	# includes the shell or script that runs kubetail (#108). If ps can't be run, all of the
 	# process group is stopped as before.
-	if ! processes=$(ps -A -o pid= -o ppid= 2>/dev/null) || [ -z "${processes}" ]; then
+	if ! processes=$(ps -A -o pid= -o ppid= -o pgid= 2>/dev/null) || [ -z "${processes}" ]; then
 		kill 0
 		return
 	fi
-	local pids
+	local pids group
 	pids=$(descendants $$)
+	# While watching, the streams run in a process group of their own, so the whole group is
+	# stopped, together with a stream that started after ps listed the processes
+	for group in $(groups_of "${pids}"); do
+		kill -TERM -- "-${group}" 2>/dev/null
+	done
 	# The shells that wait for the kubectl processes are stopped before the kubectl processes, so
 	# that they don't report the kubectl processes as terminated. The descendants also include the
 	# subshell that runs this function's own $(...).
@@ -535,63 +666,71 @@ function kill_kubectl_processes {
 	return 0
 }
 
-# Invoke the "kill_kubectl_processes" function when the script is stopped (including ctrl+c)
-# Note that "INT" is not used because if, for example, kubectl cannot find a container
-# (for example when running "kubetail something -c non_matching")
+# Stops the processes kubetail started whenever it exits, Ctrl+C included, since bash runs the EXIT
+# trap then too. An INT trap wouldn't run when kubetail exits for another reason.
 trap kill_kubectl_processes EXIT
+# On Ctrl+C kubetail stops its processes and then dies of SIGINT itself, so that a shell that runs
+# "kubetail ...; next" doesn't go on to "next". bash 3.2 would exit with 129 otherwise, when Ctrl+C
+# interrupts "wait". With -b false, script reads Ctrl+C and Ctrl+Z as keys, so these traps don't run.
+trap 'trap - EXIT; kill_kubectl_processes; trap - INT; kill -INT $$' INT
+trap suspend_streams TSTP
 
-for pod in ${matching_pods[@]}; do
-	pod_containers=($(containers_of "${pod}"))
+# kubectl prints why it failed, such as a context that does not exist
+pods=$(list_pods) || exit 1
+# The history of the first streams: empty for what --since and --tail ask for
+initial_history=""
+pods_found=($(pods_to_tail))
 
+if [ ${#pods_found[@]} -eq 0 ]; then
+	if [ "${watch}" != "true" ]; then
+		if [ ${#containers[@]} -gt 0 ] && [ -n "$(printf '%s\n' "${pods}" | cut -f1 | grep --color=never $grep_matcher "${pod}")" ]; then
+			echo "No container matching $(join ", " "${containers[@]}") exists in the pods that match ${pod}"
+		else
+			echo "No pod exists that matches ${pod}"
+		fi
+		exit 1
+	fi
+	# Watching waits for the pods, for example when kubetail is started together with them
+	waiting_for="pods matching ${pod}"
+	[ ${#selector[@]} -eq 0 ] || waiting_for="pods matching ${selector[1]}"
+	[ ${#containers[@]} -eq 0 ] || waiting_for="container $(join ", " "${containers[@]}") in ${waiting_for}"
+	echo "Waiting for ${waiting_for}" >&2
+	while [ ${#pods_found[@]} -eq 0 ]; do
+		sleep "${watch_interval}"
+		pods=$(list_pods)
+		pods_found=($(pods_to_tail))
+	done
+	# The pods came after kubetail started, so all of their log is new, as for later streams
+	initial_history="all"
+fi
+
+for pod_found in ${pods_found[@]}; do
+	pod_containers=($(containers_of "${pod_found}"))
 	for container in ${pod_containers[@]}; do
-		[ ${matching_pods_size} -eq 1 -a ${#pod_containers[@]} -eq 1 ] && single_stream="true" || single_stream="false"
-
-		if [ ${colored_output} == "false" ] || [ ${single_stream} == "true" ]; then
-			color_start=$(tput sgr0)
-			color_index_prefix=""
+		if [ ${#pods_found[@]} -eq 1 ] && [ ${#pod_containers[@]} -eq 1 ]; then
+			single_stream="true"
 		else
-			color_index=`next_col $color_index`
-			color_start=$(tput setaf $color_index)
-			color_index_prefix=`if [ ${show_color_index} == "true" ]; then echo "${color_index}:"; else echo ""; fi`
+			single_stream="false"
 		fi
-
-		if [ ${#pod_containers[@]} -eq 1 ]; then
-			display_name="${pod}"
-		else
-			display_name="${pod} ${container}"
-		fi
-
-		if [ ${colored_output} == "false" ]; then
-			display_names_preview+=("${display_name}")
-		else
-			display_names_preview+=("$color_index_prefix${color_start}${display_name}${color_end}")
-		fi
-
-		if [ ${prefix} == "false" ]; then
-			prefix_line=""
-		else
-			if [ ${colored_output} == "false" ]; then
-				prefix_line="[${display_name}] "
-			else
-				prefix_line="${color_start}[${color_end}${color_index_prefix}${color_start}${display_name}]${color_end} "
-			fi
-		fi
-
-		stream_pods+=("${pod}")
-		stream_containers+=("${container}")
-		stream_prefixes+=("${prefix_line}")
-		stream_colors+=("${color_start}")
-
-		# There are only 11 usable colors
-		i=$(( ($i+1)%13 ))
+		add_stream "${pod_found}" "${container}" ${#pod_containers[@]} "${single_stream}"
 	done
 done
 
-# Prints line $1 through tail, as kubetail always has. A long line then reaches the output in fewer
-# pieces than with echo, so the lines of other streams that write at the same time get inside it less
+# Prints line $1 through sed, as kubetail printed it through tail before. A long line then reaches
+# the output in fewer pieces than with echo, so the lines of other streams that write at the same
+# time get inside it less
 # often (#181). printf, unlike echo, prints a line such as "-n" as it is.
 function print_line {
-	printf '%s\n' "$1" | tail -n +1
+	# sed, unlike BSD tail, fails when the output is closed while SIGPIPE is ignored, which
+	# output_closed needs. Its message about the closed output is left out.
+	printf '%s\n' "$1" | sed -n p 2>/dev/null
+}
+
+# Stops kubetail when its output has been closed, for example by "kubetail app | head", since
+# kubectl would otherwise keep following, and kubetail keep watching, with no one to read the lines
+function output_closed {
+	kill -TERM "${kubetail_pid}" 2>/dev/null
+	exit 1
 }
 
 # Prints each line read from stdin with the prefix $1, in the color $2 when the color mode asks for it
@@ -602,36 +741,42 @@ function colorize {
 		while read -r; do
 			if echo "$REPLY" | grep -qE '\b(INFO|info)\b'; then
 				# INFO: plain white (default terminal color) for log content
-				print_line "${prefix_line}$REPLY"
+				print_line "${prefix_line}$REPLY" || output_closed
 			elif echo "$REPLY" | grep -qE '\b(WARN|warn|WARNING|warning)\b'; then
 				# WARN: dark yellow for log content
-				print_line "${prefix_line}$(tput setaf 3)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 3)$REPLY$(tput sgr0)" || output_closed
 			elif echo "$REPLY" | grep -qE '\b(ERROR|error|ERR|err)\b'; then
 				# ERROR: dark red for log content
-				print_line "${prefix_line}$(tput setaf 1)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 1)$REPLY$(tput sgr0)" || output_closed
 			elif echo "$REPLY" | grep -qE '\b(SUCCESS|success)\b'; then
 				# SUCCESS: dark green for log content
-				print_line "${prefix_line}$(tput setaf 2)$REPLY$(tput sgr0)"
+				print_line "${prefix_line}$(tput setaf 2)$REPLY$(tput sgr0)" || output_closed
 			else
-				print_line "${prefix_line}$REPLY"
+				print_line "${prefix_line}$REPLY" || output_closed
 			fi
 		done
 	elif [ "${colored_output}" == "false" ] || [ "${colored_output}" == "pod" ]; then
 		while read -r; do
-			print_line "${prefix_line}$REPLY"
+			print_line "${prefix_line}$REPLY" || output_closed
 		done
 	else
 		while read -r; do
-			print_line "${prefix_line}${color_start}$REPLY${color_end}"
+			print_line "${prefix_line}${color_start}$REPLY${color_end}" || output_closed
 		done
 	fi
 }
 
-# Prints the logs of container $2 of pod $1, with the prefix $3 in the color $4
+# Prints the logs of container $2 of pod $1, with the prefix $3 in the color $4. With $5 "all", it
+# prints the whole log of the container, for a container that started after kubetail.
 function stream_logs {
 	local pod="$1" container="$2" prefix_line="$3" color_start="$4"
+	local since_arg="${since}" tail_arg="${tail}"
+	if [ "$5" = "all" ]; then
+		since_arg=""
+		tail_arg="-1"
+	fi
 	# These hold more than one argument each, like "-n my-namespace", so they are split on purpose
-	local kubectl_args=(${context:+--context=${context}} logs "${pod}" "${container}" -f="${follow}" --previous="${previous}" ${since:+--since=${since}} ${tail:+--tail=${tail}} ${namespace_arg} ${cluster} ${timestamps})
+	local kubectl_args=(${context:+"--context=${context}"} logs "${pod}" "${container}" -f="${follow}" --previous="${previous}" ${since_arg:+--since=${since_arg}} ${tail_arg:+--tail=${tail_arg}} ${namespace_arg} ${cluster} ${timestamps})
 	if [ -z "${jq_selector}" ]; then
 		${KUBECTL_BIN} "${kubectl_args[@]}" | colorize "${prefix_line}" "${color_start}"
 	else
@@ -647,20 +792,93 @@ function stream_logs {
 	fi
 }
 
+# Runs stream_logs with the arguments $@ in the background
+function start_stream {
+	stream_logs "$@" &
+}
+
 # Starts a stream for each container in the background, and waits until all of them have stopped.
 # Without the wait, a stream whose shell has exited is no longer a descendant of kubetail, so
-# kill_kubectl_processes can't find it.
+# kill_kubectl_processes couldn't find it. With watching, the streams run in a process group of
+# their own, with the shell that looks for new pods and containers, see watch_streams.
 function run_streams {
-	local i
-	for i in "${!stream_pods[@]}"; do
-		stream_logs "${stream_pods[$i]}" "${stream_containers[$i]}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" &
-	done
+	if [ "${watch}" == "true" ]; then
+		set -m
+		watch_streams &
+		set +m
+		# When ps can't be run, kill_kubectl_processes stops only its own process group, which
+		# includes this shell
+		trap "kill -TERM -- -$! 2>/dev/null" TERM
+	else
+		start_streams
+	fi
 	wait
 }
 
+# Starts a stream for each container in the background
+function start_streams {
+	local i
+	stream_pids=()
+	for i in "${!stream_pods[@]}"; do
+		start_stream "${stream_pods[$i]}" "${stream_containers[$i]}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" "${initial_history}"
+		stream_pids[$i]=$!
+	done
+}
+
+# Starts the streams, and then every $watch_interval seconds starts streams for the new pods and
+# containers, until kubetail stops. kill_kubectl_processes stops the process group of this shell,
+# which also stops a stream that started after it listed the processes to stop.
+function watch_streams {
+	start_streams
+	while true; do
+		sleep "${watch_interval}" &
+		wait $!
+		# kubetail can be gone without having stopped this process group, for example when its
+		# process group was stopped all at once and the processes between them went first
+		kill -0 "${kubetail_pid}" 2>/dev/null || kill 0
+		watch_pods
+	done
+}
+
+# Prints $1 on kubetail's own stderr, which fd 3 holds. With -b false, script puts the stderr of the
+# streams on its output together with their stdout.
+function announce {
+	{ echo "$1" >&3; } 2>/dev/null || echo "$1" >&2
+}
+
+# Starts a stream, with the whole log, for each container of the pods to tail that has no stream yet,
+# and announces it on stderr. Forgets the streams that have ended of the pods that are gone, so that a
+# pod that comes back with the same name is tailed again. When kubectl fails, nothing changes.
+function watch_pods {
+	local listing i pod_found container pod_containers indices
+	listing=$(list_pods) || return 0
+	pods="${listing}"
+	for i in "${!stream_pods[@]}"; do
+		if ! printf '%s\n' "${pods}" | cut -f1 | grep -qxF -- "${stream_pods[$i]}" && ! kill -0 "${stream_pids[$i]}" 2>/dev/null; then
+			unset "stream_display_names[$i]" "stream_pods[$i]" "stream_containers[$i]" "stream_prefixes[$i]" "stream_colors[$i]" "stream_pids[$i]"
+		fi
+	done
+	for pod_found in $(pods_to_tail); do
+		pod_containers=($(containers_of "${pod_found}"))
+		for container in ${pod_containers[@]}; do
+			has_stream "${pod_found}" "${container}" && continue
+			add_stream "${pod_found}" "${container}" ${#pod_containers[@]} "false"
+			indices=("${!stream_pods[@]}")
+			i=${indices[${#indices[@]}-1]}
+			if [ "${colored_output}" == "false" ]; then
+				announce "+ ${pod_found} ${container}"
+			else
+				announce "${stream_colors[$i]}+ ${pod_found} ${container}${color_end}"
+			fi
+			start_stream "${pod_found}" "${container}" "${stream_prefixes[$i]}" "${stream_colors[$i]}" all
+			stream_pids[$i]=$!
+		done
+	done
+}
+
 # Preview pod colors
-echo "Will tail ${#display_names_preview[@]} logs..."
-for preview in "${display_names_preview[@]}"; do
+echo "Will tail ${#stream_display_names[@]} logs..."
+for preview in "${stream_display_names[@]}"; do
 	echo "$preview"
 done
 
@@ -669,25 +887,29 @@ then
 	exit 0
 fi
 
-# Aggregate all logs and print to stdout
-# Note that tail +1f doesn't work on some Linux distributions so we use this slightly longer alternative
-# Note that if --follow=false, then the tail command should also not be followed
-tail_follow_command="-f"
-if [[ ${follow} == false ]];
-then
-	tail_follow_command=""
-fi
-
-
+# Aggregate all logs and print to stdout. Each stream writes its lines itself, through print_line, so
+# kubetail stops once every stream has stopped, unless it watches for new pods. The streams used to
+# be read by "tail -f", which never stopped, and which held back its output when it went to a file.
 # The shell that runs the streams ignores SIGINT, like the streams in its background, so that
-# Ctrl+C doesn't stop it before kubetail has found the streams to stop them
-command_to_run="tail ${tail_follow_command} -n +1 <( trap '' INT; run_streams )"
+# Ctrl+C doesn't stop it before kubetail has found the streams to stop them. It runs in the
+# background, since bash would only run the EXIT trap on Ctrl+C after a command in the foreground
+# that ignores SIGINT has stopped, and "wait" returns at once on Ctrl+C.
+command_to_run="( trap '' INT; run_streams ) & wait_for_streams \$!"
+
+kubetail_pid=$$
+
+# What run_streams uses, which bash under script gets with -b false
+streams_functions="wait_for_streams print_line output_closed announce colorize stream_logs start_stream run_streams start_streams watch_streams watch_pods list_pods containers_of pods_to_tail next_col add_stream has_stream"
+streams_variables="kubetail_pid initial_history KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end prefix show_color_index skip_colors selector pod grep_matcher containers pods pods_template watch watch_interval color_index stream_display_names stream_pods stream_containers stream_prefixes stream_colors"
+
+# Kept for announce, since script replaces the stderr of the streams
+exec 3>&2
 
 if [ "${line_buffered}" == "false" ]; then
 	# script runs the command in a terminal, so that the programs in the streams don't buffer their
 	# output. bash under script gets the functions and variables the streams use, which declare
 	# quotes itself, and the shell in $SHELL doesn't have to understand bash syntax.
-	streams_definitions="$(declare -f print_line colorize stream_logs run_streams); $(declare -p KUBECTL_BIN context follow previous since tail namespace_arg cluster timestamps jq_selector colored_output color_end stream_pods stream_containers stream_prefixes stream_colors 2>/dev/null)"
+	streams_definitions="$(declare -f ${streams_functions}); $(declare -p ${streams_variables} 2>/dev/null)"
 	distro="$(uname)"
 	if [[ "$distro" == "Darwin" || "$distro" == "FreeBSD" ]]; then
 		script -q /dev/null "${BASH}" -c "${streams_definitions}; ${command_to_run}"
@@ -695,5 +917,9 @@ if [ "${line_buffered}" == "false" ]; then
 		SHELL="${BASH}" script -q -c "${streams_definitions}; ${command_to_run}" /dev/null
 	fi
 else
+	# A second SIGTERM, such as from a second stream whose output was closed, must not kill bash
+	# before its EXIT trap has stopped the processes. With -b false, bash would only run a TERM trap
+	# once script had stopped, so it has none there.
+	trap 'trap "" TERM; exit 143' TERM
 	eval "${command_to_run}"
 fi
