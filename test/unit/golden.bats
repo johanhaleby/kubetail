@@ -19,17 +19,18 @@ setup() {
 
 # Prints the output with the preview first, as is, and the log lines after it sorted. With -b false
 # on macOS, script echoes the end of its empty stdin as ^D and two backspaces before the first log
-# line. That comes from the terminal, not from kubetail, so it is removed.
+# line. That comes from the terminal, not from kubetail, and the logs in these tests hold neither
+# character, so both are removed.
 normalized_output() {
-	local eof_echo=$'\x04\x08\x08'
-	local output="${output//${eof_echo}/}"
+	local cleaned
+	cleaned=$(printf '%s\n' "$output" | LC_ALL=C tr -d '\004\010')
 	local preview_lines
-	preview_lines=$(( ${#lines[@]} > 0 ? $(printf '%s\n' "$output" | grep -n 'Will tail' | cut -d: -f1) : 0 ))
+	preview_lines=$(( ${#lines[@]} > 0 ? $(printf '%s\n' "$cleaned" | grep -n 'Will tail' | cut -d: -f1) : 0 ))
 	local count
-	count=$(printf '%s\n' "$output" | sed -n "${preview_lines}p" | grep -oE '[0-9]+' | head -1)
+	count=$(printf '%s\n' "$cleaned" | sed -n "${preview_lines}p" | grep -oE '[0-9]+' | head -1)
 	local header_end=$(( preview_lines + count ))
-	printf '%s\n' "$output" | head -n "${header_end}"
-	printf '%s\n' "$output" | tail -n +"$(( header_end + 1 ))" | LC_ALL=C sort
+	printf '%s\n' "$cleaned" | head -n "${header_end}"
+	printf '%s\n' "$cleaned" | tail -n +"$(( header_end + 1 ))" | LC_ALL=C sort
 }
 
 # Runs kubetail with the given arguments and compares its output with golden/<name>.txt
