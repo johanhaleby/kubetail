@@ -1,7 +1,7 @@
 # Kubetail
 
 Bash script that enables you to aggregate (tail/follow) logs from multiple pods into one stream.
-This is the same as running "kubectl logs -f <pod>" but for multiple pods.
+This is the same as running "kubectl logs -f <pod>" but for multiple pods, and pods that start later are picked up too.
 
 ## Installation
 
@@ -22,7 +22,7 @@ It's also possible to install kubetail abbreviated to `kt` by using the `--with-
 
 The tap must be installed before using `--with-short-names`. Homebrew cannot recognise formula-specific options before it has loaded the formula from the tap.
 
-Note that you may need to run `compinit` for zsh to pick-up the changes in competition after having upgraded from the non abbreviated installation.
+Note that you may need to run `compinit` for zsh to pick up the changes in completion after having upgraded from the non abbreviated installation.
 
 Use `brew install --HEAD johanhaleby/kubetail/kubetail` to install the latest (unreleased) version.
 
@@ -54,7 +54,7 @@ If you're using [Antigen](https://github.com/zsh-users/antigen):
 
 #### oh-my-zsh
 
-If you're using [oh-my-zsh](github.com/robbyrussell/oh-my-zsh):
+If you're using [oh-my-zsh](https://github.com/ohmyzsh/ohmyzsh):
 
 1. In the command line, change to _oh-my-zsh_'s custom plugin directory :
 
@@ -64,7 +64,7 @@ If you're using [oh-my-zsh](github.com/robbyrussell/oh-my-zsh):
 
     `git clone https://github.com/johanhaleby/kubetail.git kubetail`
 
-3. Edit your `~/.zshrc` and add `kubetail` – same as clone directory – to the list of plugins to enable:
+3. Edit your `~/.zshrc` and add `kubetail` (the name of the clone directory) to the list of plugins to enable:
 
     `plugins=( ... kubetail )`
 
@@ -147,6 +147,8 @@ While kubetail follows the logs, it looks for new pods and containers every 2 se
 	$ kubetail app2
 	Waiting for pods matching app2
 
+When a container restarts, kubetail tails the new one from its first line.
+
 Since more pods can come, kubetail keeps running until you press Ctrl+C. Turn watching off with `-w false` or `KUBETAIL_WATCH=false`. Then kubetail tails the pods that match when it starts, exits with 1 when none does, and stops once all of its streams have ended. Watching is also off with `-f false`, `-p` and `-d`.
 
 ## Colors
@@ -157,6 +159,7 @@ By using the `-k` argument you can specify how kubetail makes use of colors (onl
 |----------|---------------|
 | pod | Only the pod name is colorized but the logged text is using the terminal default color |
 | line | The entire line is colorized (default) |
+| loglevel | The pod name is colorized, and the logged text gets a color from its log level, yellow for WARN, red for ERROR and green for SUCCESS |
 | false | Don't colorize the output at all |
    
 Example:
@@ -200,21 +203,15 @@ kubetail can take default option values from environment variables matching the 
     KUBETAIL_WATCH
     KUBETAIL_WATCH_INTERVAL (seconds between the looks for new pods, 2 by default)
 
-## Changes in 2.0.0
+## Upgrading to 2.0.0
 
-- kubetail watches for new pods and containers while it follows the logs, and tails restarted containers again (see [Watching](#watching)). `-w false` turns this off.
-- When no pod matches, kubetail waits for one instead of exiting with 1, and a pod that comes later shows its whole log. `-w false` keeps the old behaviour.
-- kubetail starts with the last 10 lines of each container, instead of the last 10 seconds.
-- A pending pod is tailed once one of its containers has started, for example its init container. Pods that have failed or succeeded are left out.
-- `-c` tails only the pods that have the container. Without watching, kubetail exits with 1 when no pod has it.
-- With `-w false`, kubetail stops once all of its streams have ended. Before, it kept running, and on macOS `tail` used a whole CPU core.
-- kubetail stops when its output is closed, as with `kubetail app2 | head`.
-- kubetail uses the kubectl context that was current when it started, also after you switch contexts.
-- `NO_COLOR` turns the colors off.
-- A search term that grep can't use, such as `'['` with `-e regex`, exits with 1.
-- Ctrl+C ends kubetail by SIGINT, so in `kubetail app2; next` the shell doesn't run `next`.
-- When a stream stops while its container still runs, kubetail resumes it from the last time it saw it running, so a few lines can show twice. A stream that keeps failing is retried after 2, 4, 8 and up to 60 seconds.
-- Many bug fixes, see the closed issues.
+A few things work differently from 1.x:
+
+- kubetail keeps watching for new pods. When no pod matches, it waits for one instead of exiting with 1. Use `-w false` for the old behaviour.
+- It starts with the last 10 lines of each container instead of the last 10 seconds.
+- `-c` tails only the pods that have that container.
+
+The [release notes](https://github.com/johanhaleby/kubetail/releases/tag/2.0.0) list the rest.
 
 ## Development
 
