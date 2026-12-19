@@ -171,6 +171,11 @@ Colors are on whenever `$TERM` supports them, also when the output is piped, so 
 
 `-k` and `KUBETAIL_COLORED_OUTPUT` win over `NO_COLOR`.
 
+When grep highlights a match it resets the colors after it, so the rest of that line loses its color. Use `grep --color=never` to keep the line colors, or `-k pod` to color only the pod names and keep grep's highlighting:
+
+	$ kubetail app2 | grep --color=never error
+	$ kubetail app2 -k pod | grep error
+
 If you find that some colors are difficult to see then they can be skipped by supplying the color index either to the `-z` flag or by setting the `KUBETAIL_SKIP_COLORS` environment variable (either choice could be comma separated). To find the color index you'd like to skip more easily, set the `-i` flag to `true` (`-i true`) or set the `KUBETAIL_SHOW_COLOR_INDEX` environment variable to `true` (`KUBETAIL_SHOW_COLOR_INDEX=true`). This will print the color index as a prefix to the pod name (e.g. `[3:my-pod-12341] some log` where `3` is the index of the color). This is also helpful if you suffer from color blindness since the index will always be printed with the default terminal color.
 	
 ## Filtering / Highlighting etc
