@@ -762,12 +762,13 @@ function output_closed {
 	exit 1
 }
 
-# Prints each line read from stdin with the prefix $1, in the color $2 when the color mode asks for it
+# Prints each line read from stdin with the prefix $1, in the color $2 when the color mode asks for it.
+# read fails on a last line without a newline, so the loops also look at what it read.
 function colorize {
 	local prefix_line="$1" color_start="$2"
 	if [ "${colored_output}" == "loglevel" ]; then
 		# Log level based coloring, the pod name keeps its color from the prefix
-		while read -r; do
+		while read -r || [ -n "$REPLY" ]; do
 			if echo "$REPLY" | grep -qE '\b(INFO|info)\b'; then
 				# INFO: plain white (default terminal color) for log content
 				print_line "${prefix_line}$REPLY" || output_closed
@@ -785,11 +786,11 @@ function colorize {
 			fi
 		done
 	elif [ "${colored_output}" == "false" ] || [ "${colored_output}" == "pod" ]; then
-		while read -r; do
+		while read -r || [ -n "$REPLY" ]; do
 			print_line "${prefix_line}$REPLY" || output_closed
 		done
 	else
-		while read -r; do
+		while read -r || [ -n "$REPLY" ]; do
 			print_line "${prefix_line}${color_start}$REPLY${color_end}" || output_closed
 		done
 	fi

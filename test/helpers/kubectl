@@ -179,6 +179,12 @@ case "$1 $2" in
 	timestamps=false
 	has_arg --timestamps "$@" && timestamps=true
 	file="${FAKE_LOGS_DIR}/${pod}_${container}.log"
+	# A log file without a newline at its end is printed as it is, as kubectl does for a container
+	# that exited in the middle of a line
+	if [ -f "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+		cat "$file"
+		exit 0
+	fi
 	if [ -n "${FAKE_LOGS_DIR}" ] && [ -f "$file" ]; then
 		lines=$(cat "$file")
 	else
