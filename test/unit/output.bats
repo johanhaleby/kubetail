@@ -81,6 +81,21 @@ e() { reset_color; }
 	assert_line '[app-1] cost: $HOME $(echo injected) `echo injected` *'
 }
 
+@test "prints a last log line that has no newline" {
+	printf 'first line\npanic: last words' > "${FAKE_LOGS_DIR}/app-1_web.log"
+	run_kubetail app-1 -k false -f false
+	assert_finished
+	assert_line '[app-1] first line'
+	assert_line '[app-1] panic: last words'
+
+	# Each color mode reads the lines in a loop of its own
+	local mode
+	for mode in pod line loglevel; do
+		run_kubetail app-1 -k "$mode" -f false
+		assert_output_contains "panic: last words"
+	done
+}
+
 # --- colors ------------------------------------------------------------------
 
 @test "-k false prints no escape sequences" {
